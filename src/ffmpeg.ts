@@ -2,6 +2,8 @@ import { access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { platform } from 'node:os';
 import { delimiter, join } from 'node:path';
+import * as p from '@clack/prompts';
+import type { Answers } from './types.js';
 
 async function isExecutable(filePath: string): Promise<boolean> {
   try {
@@ -90,4 +92,54 @@ export function needsFfmpeg(mode: string, extras: {
   if (mode === 'audio' || extras.extractAudio) return true;
   if (extras.embedSubs || extras.embedThumbnail) return true;
   return false;
+}
+
+export type FfmpegGate = 'proceed' | 'abort';
+
+/**
+ * Check for ffmpeg when the chosen answers need it, and decide whether to go
+ * ahead.
+ *
+ * Interactive runs ask. Non-interactive runs (`--yes`, or no TTY) must never
+ * reach that prompt: clack reads a closed stdin, takes the `false` default and
+ * cancels, so the CLI used to exit 0 having downloaded nothing at all. Warn and
+ * continue instead — a pre-merged format may still need no ffmpeg, and a real
+ * failure surfaces as a humanized ffmpeg error with a non-zero exit.
+ */
+export async function ensureFfmpegIfNeeded(
+  answers: Answers,
+  options: { canPrompt?: boolean } = {},
+): Promise<FfmpegGate> {
+  if (
+    !needsFfmpeg(answers.mode, {
+      embedSubs:
+        answers.subtitles.mode === 'embed' || answers.subtitles.mode === 'both',
+      embedThumbnail: answers.embedThumbnail,
+      extractAudio: answers.mode === 'audio',
+      remuxVideo: answers.container != null && answers.container !== 'best',
+    })
+  ) {
+    return 'proceed';
+  }
+
+  const status = await checkFfmpeg();
+  if (status.ok) return 'proceed';
+
+  p.log.warn(
+    ['ffmpeg/ffprobe not found on PATH.', ffmpegInstallHint()].join('\n\n'),
+  );
+
+  const canPrompt = options.canPrompt ?? process.stdin.isTTY === true;
+  if (!canPrompt) {
+    p.log.warn(
+      'Continuing without ffmpeg — merging, audio extraction and embedding may fail.',
+    );
+    return 'proceed';
+  }
+
+  const cont = await p.confirm({
+    message: 'Continue anyway? (download may fail at merge/extract)',
+    initialValue: false,
+  });
+  return p.isCancel(cont) || !cont ? 'abort' : 'proceed';
 }

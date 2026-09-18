@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.1 - 2026-09-18
+
+### Fixed
+
+- `--yes` is non-interactive again. When ffmpeg was missing, the confirmation
+  prompt still ran; on a closed stdin it took its `No` default and the CLI
+  exited `0` having downloaded nothing, so scripts and CI saw a success. Runs
+  without a TTY (or with `--yes`) now warn and continue, and a download that
+  really does need ffmpeg fails with the install hint and a non-zero exit.
+- Auto-generated captions can actually be downloaded. The language picker
+  falls back to a video's automatic captions when it has no manual subtitles,
+  but the generated command only ever passed `--write-subs`, which makes yt-dlp
+  ignore `automatic_captions` entirely — picking a language produced no
+  subtitle files at all. Those downloads now also pass `--write-auto-subs`
+  (and, for embed-only, `--compat-options no-keep-subs` so the separate file is
+  still cleaned up after embedding). Auto-generated languages are labelled as
+  such in the picker.
+
+### Added
+
+- `--no-auto-subs` to request manual subtitles only.
+
 ## 1.2.0 - 2026-09-18
 
 ### Added
