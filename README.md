@@ -31,7 +31,7 @@ easy-ytdlp update-binary                   # force-refresh the cached yt-dlp bin
 
 Batch files may include blank lines and comments that start with `#`.
 When multiple URLs are provided, easy-ytdlp fetches metadata for each URL, then asks one set of questions using the first URL with valid metadata as the prompt context.
-The default wizard keeps common downloads short. Choose advanced options to customize subtitles, playlists, filename presets, containers, and embeds.
+The default wizard keeps common downloads short. For a playlist link it also asks how much of the playlist to download, defaulting to the whole playlist (or to just the video, for a video link that happens to be part of a playlist). Choose advanced options to customize subtitles, filename presets, containers, and embeds.
 
 ### Non-interactive options
 
@@ -50,7 +50,7 @@ Useful flags:
 - `--container best|mp4|mkv|webm`
 - `--audio-format best|mp3|m4a|opus|flac|wav`
 - `--subs none|embed|write|both --sub-langs en,es` (add `--no-auto-subs` for manual subtitles only)
-- `--playlist single|all|range --playlist-range 2:5`
+- `--playlist single|all|range --playlist-range 2:5` (defaults to `all` for a playlist link, `single` otherwise)
 - `--filename title|title-channel|title-date`
 - `--embed-thumbnail --embed-metadata --sponsorblock`
 

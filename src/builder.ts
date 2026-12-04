@@ -30,7 +30,19 @@ function videoQualityFlags(quality: VideoQuality | undefined): string[] {
 }
 
 function subtitleLangs(subtitles: Answers['subtitles']): string {
-  return subtitles.languages.length > 0 ? subtitles.languages.join(',') : 'all';
+  const langs =
+    subtitles.languages.length > 0 ? subtitles.languages : ['all'];
+
+  // yt-dlp exposes live chat as a subtitle track, so a bare `all` downloads
+  // the whole chat log as a subtitle file. Exclude it unless the user named
+  // it themselves. (yt-dlp README: `--sub-langs all,-live_chat`.)
+  const mentionsLiveChat = langs.some(
+    (lang) => lang.replace(/^-/, '') === 'live_chat',
+  );
+  if (langs.includes('all') && !mentionsLiveChat) {
+    return [...langs, '-live_chat'].join(',');
+  }
+  return langs.join(',');
 }
 
 function containerFlags(container: ContainerPref | undefined): string[] {

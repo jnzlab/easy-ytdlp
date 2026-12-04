@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.2 - 2026-12-04
+
+1.2.1 was never published to npm; its fixes (below) ship in this release.
+
+### Fixed
+
+- Playlist links download the whole playlist again. The "how much of the
+  playlist?" question only appeared under "Customize advanced options?", so
+  accepting the defaults on a playlist link left it on "Just this video" and
+  downloaded only the first entry, right after the wizard had reported
+  "N videos". The question is now asked for every playlist link, defaulting
+  to the whole playlist (or to just the video, for a video link that carries a
+  `list=` parameter). `--yes` without `--playlist` follows the same default.
+- "All languages" subtitles no longer download YouTube live chat as a
+  subtitle file (`--sub-langs all,-live_chat`).
+
 ## 1.2.1 - 2026-09-18
 
 ### Fixed

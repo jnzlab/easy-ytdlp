@@ -13,6 +13,7 @@ import type {
   VideoMeta,
   VideoQuality,
 } from './types.js';
+import { isPlaylistOnlyUrl } from './downloader.js';
 import { loadPreferences, savePreferences } from './preferences.js';
 import { showNote } from './ui.js';
 
@@ -125,7 +126,8 @@ async function pickSubtitleLangs(
   };
 }
 
-function isPlaylistUrl(url: string, meta: VideoMeta): boolean {
+/** Whether the playlist-scope question applies to this URL. */
+export function isPlaylistUrl(url: string, meta: VideoMeta): boolean {
   if (meta.playlist || meta._type === 'playlist') return true;
   try {
     const u = new URL(url);
@@ -133,6 +135,85 @@ function isPlaylistUrl(url: string, meta: VideoMeta): boolean {
   } catch {
     return false;
   }
+}
+
+/** True for a URL that *is* a playlist rather than a video inside one. */
+function isBarePlaylist(meta: VideoMeta): boolean {
+  return meta._type === 'playlist';
+}
+
+/**
+ * Playlist scope for `--yes` runs that don't pass `--playlist`, matching the
+ * wizard's default: a bare playlist link means the whole playlist.
+ *
+ * Stays on "single" if any URL is a video inside a playlist, since
+ * `--yes-playlist` would expand that video into its whole list. Plain video
+ * URLs are unaffected by `--yes-playlist`, so they don't block it.
+ */
+export function defaultPlaylistKind(urls: string[]): 'all' | 'single' {
+  const hasBarePlaylist = urls.some(isPlaylistOnlyUrl);
+  const hasVideoInPlaylist = urls.some(
+    (url) => isPlaylistUrl(url, {}) && !isPlaylistOnlyUrl(url),
+  );
+  return hasBarePlaylist && !hasVideoInPlaylist ? 'all' : 'single';
+}
+
+/**
+ * Ask how much of a playlist to download.
+ *
+ * This runs for every playlist URL, not just when advanced options are
+ * requested: the scope is the whole point of pasting a playlist link, and
+ * defaulting it silently meant a bare playlist URL downloaded exactly one
+ * video after the wizard had just reported "N videos".
+ */
+async function askPlaylistScope(meta: VideoMeta): Promise<PlaylistMode> {
+  const bare = isBarePlaylist(meta);
+  const count = meta.playlist_count ?? undefined;
+
+  const pl = await p.select({
+    message: bare
+      ? `This is a playlist${count ? ` (${count} videos)` : ''}. What should we download?`
+      : 'This video is part of a playlist. What should we download?',
+    // A bare playlist link almost always means "the playlist"; a watch link
+    // that happens to carry ?list= almost always means "this video".
+    initialValue: bare ? 'all' : 'single',
+    options: bare
+      ? [
+          { value: 'all', label: 'Whole playlist' },
+          { value: 'single', label: 'Just the first video' },
+          { value: 'range', label: 'A specific range' },
+        ]
+      : [
+          { value: 'single', label: 'Just this video' },
+          { value: 'all', label: 'Whole playlist' },
+          { value: 'range', label: 'A specific range' },
+        ],
+  });
+  exitOnCancel(pl);
+
+  if (pl === 'single') return { kind: 'single' };
+  if (pl === 'all') return { kind: 'all' };
+
+  const start = await p.text({
+    message: 'Playlist start index (1-based)',
+    initialValue: '1',
+    validate: (v) => {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1) return 'Enter a positive integer';
+    },
+  });
+  exitOnCancel(start);
+  const stop = await p.text({
+    message: 'Playlist stop index (inclusive)',
+    initialValue: String(count ?? 10),
+    validate: (v) => {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1) return 'Enter a positive integer';
+      if (n < Number(start)) return 'Stop index must not be before the start';
+    },
+  });
+  exitOnCancel(stop);
+  return { kind: 'range', start: Number(start), stop: Number(stop) };
 }
 
 export function modeLabel(mode: MediaMode): string {
@@ -329,6 +410,10 @@ export async function askQuestions(
       await pickSubtitleLangs(meta));
   }
 
+  if (isPlaylistUrl(url, meta)) {
+    playlist = await askPlaylistScope(meta);
+  }
+
   const prefs = await loadPreferences();
   const defaultDir = prefs.outputDir ?? join(homedir(), 'Downloads');
   const outDir = await p.text({
@@ -384,48 +469,6 @@ export async function askQuestions(
       });
       exitOnCancel(how);
       subMode = how as SubtitleMode;
-    }
-
-    if (isPlaylistUrl(url, meta)) {
-      const pl = await p.select({
-        message: 'This URL is part of a playlist. What should we download?',
-        options: [
-          { value: 'single', label: 'Just this video' },
-          { value: 'all', label: 'Whole playlist' },
-          { value: 'range', label: 'A specific range' },
-        ],
-      });
-      exitOnCancel(pl);
-
-      if (pl === 'single') {
-        playlist = { kind: 'single' };
-      } else if (pl === 'all') {
-        playlist = { kind: 'all' };
-      } else {
-        const start = await p.text({
-          message: 'Playlist start index (1-based)',
-          initialValue: '1',
-          validate: (v) => {
-            const n = Number(v);
-            if (!Number.isInteger(n) || n < 1) return 'Enter a positive integer';
-          },
-        });
-        exitOnCancel(start);
-        const stop = await p.text({
-          message: 'Playlist stop index (inclusive)',
-          initialValue: String(meta.playlist_count ?? 10),
-          validate: (v) => {
-            const n = Number(v);
-            if (!Number.isInteger(n) || n < 1) return 'Enter a positive integer';
-          },
-        });
-        exitOnCancel(stop);
-        playlist = {
-          kind: 'range',
-          start: Number(start),
-          stop: Number(stop),
-        };
-      }
     }
 
     const pickedFilename = await p.select({
