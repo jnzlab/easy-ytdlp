@@ -1,0 +1,398 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { buildFlags } from '../src/builder.js';
+import { presetsFromOptions } from '../src/options.js';
+import { SettingsForm, type SettingsInput } from '../src/settings.js';
+import { createTheme } from '../src/terminal.js';
+import type { VideoMeta } from '../src/types.js';
+import { textWidth } from '../src/ui.js';
+
+const VIDEO = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+const BARE = 'https://www.youtube.com/playlist?list=PL123';
+const IN_LIST = `${VIDEO}&list=PL123`;
+
+const format = (height: number, filesize?: number) => ({
+  height,
+  filesize,
+  vcodec: 'av01',
+  acodec: 'none',
+});
+const sound = { vcodec: 'none', acodec: 'opus', filesize: 3_000_000 };
+const video: VideoMeta = {
+  title: 'A video',
+  uploader: 'Someone',
+  duration: 213,
+  formats: [
+    sound,
+    format(480, 10_000_000),
+    format(1080, 31_000_000),
+    format(2160, 240_000_000),
+  ],
+};
+const playlist: VideoMeta = {
+  _type: 'playlist',
+  title: 'Some playlist',
+  playlist_count: 4,
+  entries: [
+    { title: 'One', duration: 61, url: 'https://youtu.be/aaaaaaaaaaa' },
+    { title: '[Private video]', url: 'https://youtu.be/bbbbbbbbbbb' },
+    { title: 'Three', duration: 5, url: 'https://youtu.be/ccccccccccc' },
+    { title: 'Four', duration: 9, url: 'https://youtu.be/ddddddddddd' },
+  ],
+};
+
+// Marks instead of colours: [chosen], <chosen in the current row>
+const plain = (text: string) => text;
+const mark = (open: string, close: string) => (text: string) =>
+  text.replace(/^ ?(.*?) ?$/, `${open}$1${close}`);
+const theme = {
+  ...createTheme(1),
+  bold: plain,
+  dim: plain,
+  accent: plain,
+  chosen: mark('[', ']'),
+  active: mark('<', '>'),
+  cursor: mark('{', '}'),
+};
+
+function open(url: string, meta: VideoMeta, more: Partial<SettingsInput> = {}) {
+  const form = new SettingsForm({
+    urls: [url],
+    metas: [meta],
+    outputDir: '/out',
+    theme,
+    ...more,
+  });
+  const screen = (rows = 40, columns = 76) => form.view({ rows, columns });
+  return {
+    form,
+    screen,
+    /** Press keys by name; anything else is typed. */
+    press(...names: string[]) {
+      let result;
+      for (const name of names) {
+        const isName = /^(up|down|left|right|enter|escape|tab|shift\+tab|backspace|ctrl\+u|pagedown|end)$/;
+        result = form.key(
+          name === ' ' ? { name: 'space', text: ' ' } : isName.test(name) ? { name } : { name: 'text', text: name },
+        );
+      }
+      return result;
+    },
+    line: (label: string) => screen().find((line) => line.includes(label)) ?? '',
+    button: () => screen().find((line) => line.includes('<enter')) ?? '',
+  };
+}
+
+describe('settings for a video', () => {
+  it('shows each resolution with its size, starting at 1080p', () => {
+    const { screen, line, button, form } = open(VIDEO, video);
+
+    expect(line('Quality')).toMatch(/2160p +<1080p> +480p/);
+    expect(screen()[screen().indexOf(line('Quality')) + 1]).toMatch(/243 +34 +13 +MB/);
+    expect(button()).toContain('Download 34 MB');
+    expect(screen().join('\n')).toContain('Someone · 3:33 · youtube.com');
+    expect(form.answers()).toMatchObject({
+      mode: 'video',
+      videoQuality: { height: 1080 },
+      // Not "single": the settings are shared with any other links, and one of
+      // those may be a playlist.
+      playlist: { kind: 'auto' },
+      outputDir: '/out',
+    });
+  });
+
+  it('uses the best quality when that is chosen or nothing exceeds 1080p', () => {
+    const { press, form, button } = open(VIDEO, video);
+    press('left');
+    expect(form.answers().videoQuality).toBe('best');
+    expect(button()).toContain('Download 243 MB');
+
+    const small = open(VIDEO, { formats: [sound, format(480, 1), format(720, 1)] });
+    expect(small.form.answers().videoQuality).toBe('best');
+  });
+
+  it('leaves the sound out of the size of a video without sound', () => {
+    const { press, button } = open(VIDEO, video);
+    press('up', 'right', 'right');
+    expect(button()).toContain('Download 31 MB');
+  });
+
+  it('adds up several links, only when every size is known', () => {
+    const second = { title: 'B', formats: [sound, format(480, 7_000_000)] };
+    const both = open(VIDEO, video, { urls: [VIDEO, BARE], metas: [video, second] });
+    expect(both.button()).toContain('Download 44 MB');
+    expect(both.screen().join('\n')).toContain('2 links');
+
+    const unread = open(VIDEO, video, { urls: [VIDEO, BARE], metas: [video, {}] });
+    expect(unread.button()).not.toContain('MB');
+    expect(unread.screen().join('\n')).toContain('1 of them could not be read');
+  });
+
+  it('starts on Enter and quits on Escape', () => {
+    const { press } = open(VIDEO, video);
+    expect(press('enter')).toBe('start');
+    expect(press('escape')).toBe('quit');
+  });
+
+  it('swaps the quality rows for sound formats', () => {
+    const { press, form, screen } = open(VIDEO, video);
+    press('up', 'right', 'down', 'right');
+    expect(screen().join('\n')).toContain('Original, 3.0 MB');
+    expect(form.answers()).toMatchObject({
+      mode: 'audio',
+      audioFormat: 'm4a',
+      audioQuality: 'best',
+      videoQuality: undefined,
+      container: undefined,
+    });
+  });
+
+  it('keeps file names and extras behind "more"', () => {
+    const { press, form, line } = open(VIDEO, video);
+    expect(line('File name')).toBe('');
+    press('m', 'tab', 'tab', 'tab', 'tab', 'right', 'tab', ' ', 'right', 'right', ' ');
+    expect(form.answers()).toMatchObject({
+      filenamePreset: 'title-channel',
+      embedThumbnail: true,
+      embedMetadata: false,
+      sponsorBlock: true,
+    });
+  });
+});
+
+describe('the folder', () => {
+  it('is edited in place, and Enter only ends the typing', () => {
+    const { press, form, line } = open(VIDEO, video, {
+      outputDir: join(homedir(), 'Videos'),
+    });
+    press('tab', 'tab', 'tab');
+    expect(line('Save to')).toContain('<~/Videos>');
+
+    expect(press('/', 'm', 'enter')).toBeUndefined();
+    expect(form.answers().outputDir).toBe(join(homedir(), 'Videos', 'm'));
+    expect(press('enter')).toBe('start');
+  });
+
+  it('goes back to what it was on Escape, and cannot be empty', () => {
+    const { press, form, screen } = open(VIDEO, video);
+    press('tab', 'tab', 'tab', 'x');
+    expect(press('escape')).toBeUndefined();
+    expect(form.answers().outputDir).toBe('/out');
+
+    press('ctrl+u', 'enter');
+    expect(press('enter')).toBeUndefined();
+    expect(screen().join('\n')).toContain('Type the folder to save to.');
+  });
+});
+
+describe('settings for a playlist', () => {
+  it('downloads the whole playlist by default', () => {
+    // Regression: the default used to download only the first video.
+    const { form, button } = open(BARE, playlist);
+    expect(button()).toContain('Download 4 videos');
+    expect(form.answers().playlist).toEqual({ kind: 'all' });
+    expect(buildFlags(form.answers())).toContain('--yes-playlist');
+  });
+
+  it('downloads exactly the ticked videos, by their own links', () => {
+    const { press, form, screen, button } = open(BARE, playlist);
+    press('right');
+    expect(press('enter')).toBeUndefined();
+    expect(screen().join('\n')).toContain('Tick at least one video');
+
+    press('down', ' ', 'down', 'down', ' ');
+    expect(screen().join('\n')).toMatch(/■ +1 {2}One .*1:01/);
+    // The private video is left out, but keeps its number.
+    expect(screen().join('\n')).toMatch(/□ +3 {2}Three .*0:05/);
+    expect(button()).toContain('Download 2 videos, 1:10');
+
+    expect(press('enter')).toBe('start');
+    const answers = form.answers();
+    expect(answers.urls).toEqual([
+      'https://youtu.be/aaaaaaaaaaa',
+      'https://youtu.be/ddddddddddd',
+    ]);
+    expect(answers.playlist).toEqual({ kind: 'chosen', count: 2, total: 3 });
+    expect(buildFlags(answers)).not.toContain('--playlist-items');
+    expect(form.titles().get('https://youtu.be/ddddddddddd')).toBe('Four');
+  });
+
+  it('ticks all with "a", and leaves the list with Tab', () => {
+    const { press, form, line } = open(BARE, playlist);
+    press('right', 'down', 'a');
+    expect(form.answers().urls).toHaveLength(3);
+    press('a');
+    expect(form.answers().urls).toHaveLength(0);
+    press('tab', 'right');
+    expect(line('Download ')).toContain('<Audio>');
+  });
+
+  it('takes a range typed as two numbers', () => {
+    const { press, form, screen, button } = open(BARE, playlist);
+    press('right', 'right', 'down', 'ctrl+u', '3', '-', '2', 'enter');
+    expect(press('enter')).toBeUndefined();
+    expect(screen().join('\n')).toContain('such as 2-5');
+
+    press('backspace', '4', 'enter');
+    expect(button()).toContain('Download videos 3-4');
+    expect(press('enter')).toBe('start');
+    expect(form.answers().playlist).toEqual({ kind: 'range', start: 3, stop: 4 });
+  });
+
+  it('shows no sizes, as its videos have not been opened', () => {
+    const { line } = open(IN_LIST, video, { loadPlaylist: async () => playlist });
+    expect(line('Quality')).toContain('2160p');
+
+    const { press, line: after } = open(IN_LIST, video);
+    press('up', 'right');
+    expect(after('Quality')).toMatch(/Best +\[1080p\] +720p +480p/);
+  });
+});
+
+describe('a video link that belongs to a playlist', () => {
+  it('means just that video, and loads the playlist only when asked', async () => {
+    const loadPlaylist = vi.fn(async () => playlist);
+    const onChange = vi.fn();
+    const { press, form, screen } = open(IN_LIST, video, { loadPlaylist, onChange });
+    expect(form.answers().playlist).toEqual({ kind: 'single' });
+
+    press('right');
+    expect(form.answers().playlist).toEqual({ kind: 'all' });
+    expect(loadPlaylist).not.toHaveBeenCalled();
+
+    press('right');
+    expect(screen().join('\n')).toContain('Opening the playlist…');
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalled());
+
+    expect(loadPlaylist).toHaveBeenCalledWith(IN_LIST);
+    press('down', 'down', ' ');
+    expect(form.answers().urls).toEqual(['https://youtu.be/ccccccccccc']);
+  });
+
+  it('goes back to the video when the playlist cannot be opened', async () => {
+    const onChange = vi.fn();
+    const { press, form, screen } = open(IN_LIST, video, {
+      onChange,
+      loadPlaylist: async () => {
+        throw new Error('offline');
+      },
+    });
+    press('right', 'right');
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalled());
+
+    expect(screen().join('\n')).toContain('Could not open the playlist: offline');
+    expect(form.answers().playlist).toEqual({ kind: 'single' });
+  });
+});
+
+describe('subtitles', () => {
+  const withSubs: VideoMeta = { ...video, subtitles: { de: [], en: [], fr: [] } };
+
+  it('offers what the video has, and where to put them', () => {
+    const { press, form, line } = open(VIDEO, withSubs);
+    expect(line('Add them')).toBe('');
+    press('tab', 'tab', 'right');
+    expect(form.answers().subtitles).toEqual({
+      mode: 'embed',
+      languages: ['en'],
+      includeAutoGenerated: false,
+    });
+    expect(line('Add them')).toContain('[Inside the video]');
+
+    press('right', 'right', 'down', ' ', 'down', 'down', ' ');
+    expect(form.answers().subtitles.languages).toEqual(['de', 'fr']);
+  });
+
+  it('takes only the original of machine-translated captions', () => {
+    const { press, form, screen } = open(VIDEO, {
+      ...video,
+      automatic_captions: { en: [], 'en-orig': [], fr: [] },
+    });
+    press('tab', 'tab', 'right', 'right');
+    expect(screen().join('\n')).toContain('Original language');
+    expect(form.answers().subtitles).toMatchObject({
+      languages: ['.*-orig'],
+      includeAutoGenerated: true,
+    });
+  });
+
+  it('accepts either kind when nothing is known about the video', () => {
+    const { form } = open(VIDEO, video, { given: { mode: 'subs-only' } });
+    expect(form.answers().subtitles).toMatchObject({ mode: 'write', includeAutoGenerated: true });
+  });
+});
+
+describe('command-line options', () => {
+  it('are filled in and can still be changed', () => {
+    const { press, form } = open(BARE, playlist, {
+      given: presetsFromOptions({
+        mode: 'video',
+        quality: '1440',
+        container: 'mkv',
+        subs: 'write',
+        subLangs: 'en,es',
+        playlistRange: '2:3',
+        filename: 'title-date',
+        embedMetadata: true,
+      }),
+    });
+    expect(form.answers()).toMatchObject({
+      videoQuality: { height: 1440 },
+      container: 'mkv',
+      subtitles: { mode: 'write', languages: ['en', 'es'], includeAutoGenerated: true },
+      playlist: { kind: 'range', start: 2, stop: 3 },
+      filenamePreset: 'title-date',
+      embedMetadata: true,
+    });
+    press('left', 'left');
+    expect(form.answers().playlist).toEqual({ kind: 'all' });
+  });
+
+  it('means the best quality when asking for more than there is', () => {
+    const { form } = open(VIDEO, video, { given: { videoQuality: { height: 4320 } } });
+    expect(form.answers().videoQuality).toBe('best');
+  });
+});
+
+describe('the drawing', () => {
+  it('fits any window', () => {
+    const long: VideoMeta = {
+      ...playlist,
+      title: 'タイトル '.repeat(30),
+      playlist_count: 60,
+      entries: Array.from({ length: 60 }, (_, i) => ({
+        title: `${'長いタイトル'.repeat(12)} ${i}`,
+        duration: 5000,
+        url: `https://example.com/${i}`,
+      })),
+    };
+    for (const [rows, columns] of [[12, 40], [23, 76], [50, 100]] as const) {
+      const { press, screen } = open(BARE, long);
+      press('m', 'right', 'down', 'pagedown', ' ', 'end');
+      for (let i = 0; i < 8; i++) {
+        const lines = screen(rows, columns);
+        expect(lines.length).toBeLessThanOrEqual(rows);
+        expect(lines.filter((line) => textWidth(line) > columns)).toEqual([]);
+        // The current row is always in view.
+        expect(lines.join('\n')).toMatch(/▸|<.*長/);
+        press('tab');
+      }
+    }
+  });
+
+  it('does not let a title control the terminal', () => {
+    const { screen } = open(VIDEO, { ...video, title: 'Evil\x1b[2Jtitle' });
+    expect(screen().join('\n')).not.toContain('\x1b');
+  });
+
+  it('shows the yt-dlp command on request', () => {
+    const { press, screen } = open(VIDEO, video, {
+      commandFor: (answers) => `yt-dlp ${answers.urls[0]}`,
+    });
+    press('m', 'c');
+    expect(screen().join('\n')).toContain(`yt-dlp ${VIDEO}`);
+    press('escape');
+    expect(screen().join('\n')).toContain('Quality');
+  });
+});

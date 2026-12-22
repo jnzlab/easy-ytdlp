@@ -2,14 +2,27 @@
 
 ## Unreleased
 
+### Changed
+
+- The step-by-step questions are gone. Everything is on one settings screen with
+  sensible values already filled in: move with the arrow keys and press Enter to
+  download. File name styles, extras and the yt-dlp command are under `m`.
+- Videos start at 1080p on that screen instead of the best quality there is,
+  which for a 4K video can be many times larger. `--yes` still defaults to best.
+- Command-line options fill in the settings screen instead of skipping
+  questions, so they can still be changed.
+- Without a terminal, for example in a script, easy-ytdlp now stops and asks for
+  `--yes` instead of trying to ask questions.
+
 ### Added
 
-- Choose which videos of a playlist to download. After pasting a playlist link,
-  pick "Choose videos…" and tick them off a list showing each title and length.
-  This also works for channels, and for a video link that is part of a playlist.
+- Choose which videos of a playlist to download. Set "Videos" to "Choose" and
+  tick them off a list showing each title and length. This also works for
+  channels, and for a video link that is part of a playlist.
 - Playlists show their total running time.
-- The quality question lists the resolutions the video really has, each with its
-  download size. For several links, the sizes are added up.
+- The settings list the resolutions the video really has, each with its download
+  size. For several links, the sizes are added up.
+- English subtitles can be picked for playlists too.
 
 ## 1.3.0 - 2026-12-22
 

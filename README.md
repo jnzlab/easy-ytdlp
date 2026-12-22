@@ -1,6 +1,6 @@
 # easy-ytdlp
 
-Interactive, user-friendly CLI wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp). Answer a few plain-English questions — quality, format, destination — and the tool builds and runs the correct `yt-dlp` command for you.
+Interactive, user-friendly CLI wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp). Paste a link, pick the quality, format and folder on one screen, and the tool builds and runs the correct `yt-dlp` command for you.
 
 No Python install. No flag memorization. The `yt-dlp` binary is downloaded and cached automatically on first run.
 
@@ -20,7 +20,7 @@ easy-ytdlp <url>
 ## Usage
 
 ```bash
-easy-ytdlp                                 # prompts for URL
+easy-ytdlp                                 # asks for a link
 easy-ytdlp https://youtu.be/dQw4w9WgXcQ    # start with a URL
 easy-ytdlp <url1> <url2>                  # download multiple URLs with shared settings
 easy-ytdlp --batch-file urls.txt          # read URLs from a file, one per line
@@ -30,14 +30,44 @@ easy-ytdlp update-binary                   # force-refresh the cached yt-dlp bin
 ```
 
 Batch files may include blank lines and comments that start with `#`.
-When multiple URLs are provided, easy-ytdlp fetches metadata for each URL, then asks one set of questions using the first URL with valid metadata as the prompt context.
-The default wizard keeps common downloads short. For a playlist link it first asks what to download: the whole playlist, videos you tick off a list, or a range. A video link that happens to be part of a playlist defaults to just that video. Choose advanced options to customize subtitles, filename presets, containers, and embeds.
 
-Options such as `--mode audio` or `--output ~/Music` work here too: the wizard skips the questions they answer.
+### The settings screen
+
+After you paste a link, everything is on one screen, already filled in:
+
+```text
+easy-ytdlp
+
+Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)
+Rick Astley · 3:33 · youtube.com
+
+────────────────────────────────────────────────────────────────────────────
+
+  Download    Video   Audio   Video without sound   Subtitles   Thumbnail
+
+▸ Quality     2160p   1440p   1080p   720p   480p   360p   240p   144p
+               244     126     34      21     13    9.1    6.5    4.9   MB
+
+  File type   Automatic   MP4   MKV   WebM
+
+  Subtitles   None   English   All languages   Choose
+
+  Save to     ~/Downloads
+
+────────────────────────────────────────────────────────────────────────────
+
+ enter  Download 34 MB              ↑↓ row   ←→ change   m more   esc quit
+```
+
+- `↑` `↓` move between rows, `←` `→` change a row, and Enter downloads.
+- `m` shows more: file name style, cover image, video details and sponsor skipping. `c` then shows the yt-dlp command.
+- For a playlist link, set "Videos" to the whole playlist, a range, or "Choose" to tick videos off a list. A video link that happens to be part of a playlist starts with just that video.
+- Several links share the same settings, and their sizes are added up.
+- Options such as `--mode audio` or `--output ~/Music` work here too: they fill in the screen.
 
 ### Non-interactive options
 
-Use `--yes` to skip prompts and run with defaults plus any flags you provide:
+Use `--yes` to skip the settings screen and run with defaults plus any flags you provide:
 
 ```bash
 easy-ytdlp <url> --yes --mode video --quality 1080 --output ~/Videos
@@ -66,7 +96,7 @@ Useful flags:
 
 ```bash
 npx @jnzlab/easy-ytdlp "https://www.youtube.com/watch?v=…"
-# → choose "Audio only" → mp3 → Best → confirm
+# → set "Download" to Audio, then press Enter
 ```
 
 ## What it covers

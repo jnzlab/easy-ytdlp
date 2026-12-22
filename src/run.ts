@@ -2,7 +2,7 @@ import * as p from '@clack/prompts';
 import { buildFlags, wantsAllLanguages } from './builder.js';
 import { isJsRuntimeError, offerDenoInstall } from './deno.js';
 import { fetchMetadata, runDownload } from './downloader.js';
-import { availableSubtitleLangs, defaultAutoCaptions } from './questions.js';
+import { availableSubtitleLangs, defaultAutoCaptions } from './media.js';
 import type { Answers } from './types.js';
 import { showSaved } from './ui.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';

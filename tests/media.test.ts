@@ -8,7 +8,7 @@ import {
   isPlaylistUrl,
   playlistEntries,
   playlistSize,
-} from '../src/questions.js';
+} from '../src/media.js';
 import type { VideoMeta } from '../src/types.js';
 
 describe('availableResolutions', () => {
@@ -145,7 +145,7 @@ describe('playlistEntries', () => {
   });
 
   it('adds up the running time when every video has one', () => {
-    expect(playlistSize(channel)).toBe('2 videos · 1m 30s');
+    expect(playlistSize(channel)).toBe('2 videos · 1:30');
     expect(
       playlistSize({ playlist_count: 1, entries: [{ url: 'https://example.com/a' }] }),
     ).toBe('1 video');
