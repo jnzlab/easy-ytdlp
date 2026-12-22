@@ -40,24 +40,53 @@ function stripAnsi(text: string): string {
   return text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
 }
 
-function humanizeError(raw: string): string {
-  const lower = raw.toLowerCase();
+/** yt-dlp's messages without yt-dlp-wrap's framing, status lines and repeats. */
+function cleanStderr(raw: string): string {
+  const lines = stripAnsi(raw)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line &&
+        !/^(?:Error code: .*|Process error:|Stderr:)$/.test(line) &&
+        !/^\[\w+\] (?:started|processing|finished)$/.test(line),
+    );
+  return [...new Set(lines)].join('\n') || raw.trim();
+}
 
-  if (
-    lower.includes('ffmpeg') ||
-    lower.includes('ffprobe') ||
-    lower.includes('postprocessing')
-  ) {
+function humanizeError(raw: string, url = ''): string {
+  const said = cleanStderr(raw);
+  // Classify by what failed. Warnings often mention ffmpeg or a missing
+  // library that had nothing to do with it.
+  const lower = said
+    .split('\n')
+    .filter((line) => !/^warning:/i.test(line))
+    .join('\n')
+    .toLowerCase();
+  const forbidden = /http error 403|403: forbidden/.test(lower);
+
+  if (/ff(?:mpeg|probe)\S*(?: and \S+)? (?:not found|is not installed)/.test(lower)) {
     return [
-      'Download or post-processing failed because ffmpeg/ffprobe is missing or broken.',
+      'Download or post-processing failed because ffmpeg/ffprobe is missing.',
       '',
       ffmpegInstallHint(),
       '',
-      `yt-dlp said: ${raw.trim()}`,
+      `yt-dlp said: ${said}`,
     ].join('\n');
   }
 
-  if (isJsRuntimeError(lower)) {
+  if (lower.includes('postprocessing:')) {
+    return [
+      'The download finished, but ffmpeg could not process it.',
+      'The chosen container or audio format may not support this video — try mkv or best.',
+      '',
+      `yt-dlp said: ${said}`,
+    ].join('\n');
+  }
+
+  // Includes warnings: yt-dlp warns about the runtime, then fails on whatever
+  // was missing as a result.
+  if (isJsRuntimeError(said, url)) {
     return [
       'YouTube blocked the download (often HTTP 403) — usually because a JavaScript runtime is needed to solve YouTube challenges.',
       '',
@@ -69,18 +98,25 @@ function humanizeError(raw: string): string {
       '',
       'More detail: https://github.com/yt-dlp/yt-dlp/wiki/EJS',
       '',
-      `yt-dlp said: ${raw.trim()}`,
+      `yt-dlp said: ${said}`,
     ].join('\n');
   }
 
-  if (lower.includes('impersonat')) {
+  if (
+    lower.includes('impersonat') ||
+    (forbidden && said.toLowerCase().includes('impersonat'))
+  ) {
     return [
       'This site asked for browser impersonation, but the required library is not available in the standalone yt-dlp binary.',
       'Try: easy-ytdlp update-binary',
       'Or see: https://github.com/yt-dlp/yt-dlp#impersonation',
       '',
-      `yt-dlp said: ${raw.trim()}`,
+      `yt-dlp said: ${said}`,
     ].join('\n');
+  }
+
+  if (forbidden) {
+    return `The site refused the download (HTTP 403). It may need a login, or block automated downloads.\n\nyt-dlp said: ${said}`;
   }
 
   if (
@@ -91,11 +127,11 @@ function humanizeError(raw: string): string {
   }
 
   if (
-    lower.includes('geo') ||
-    lower.includes('not available in your country') ||
-    lower.includes('blocked in your country')
+    /geo[- ]?restrict|(?:available|blocked)[^.\n]* (?:in|from) your (?:country|region|location)/.test(
+      lower,
+    )
   ) {
-    return `This video appears geo-restricted or blocked in your region.\n\nyt-dlp said: ${raw.trim()}`;
+    return `This video appears geo-restricted or blocked in your region.\n\nyt-dlp said: ${said}`;
   }
 
   if (
@@ -103,14 +139,14 @@ function humanizeError(raw: string): string {
     lower.includes('no suitable extractor') ||
     lower.includes('unable to extract')
   ) {
-    return `That URL is not supported or could not be parsed.\n\nyt-dlp said: ${raw.trim()}`;
+    return `That URL is not supported or could not be parsed.\n\nyt-dlp said: ${said}`;
   }
 
   if (lower.includes('video unavailable') || lower.includes('has been removed')) {
-    return `This video is unavailable.\n\nyt-dlp said: ${raw.trim()}`;
+    return `This video is unavailable.\n\nyt-dlp said: ${said}`;
   }
 
-  return raw.trim() || 'Download failed for an unknown reason.';
+  return said || 'Download failed for an unknown reason.';
 }
 
 /**
@@ -166,7 +202,7 @@ export async function fetchMetadata(
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(humanizeError(msg));
+    throw new Error(humanizeError(msg, url));
   }
 }
 
@@ -243,7 +279,7 @@ const POSTPROCESS_TEMPLATE_FLAGS = [
 export async function runDownload(
   ytDlp: YTDlpWrapInstance,
   flags: string[],
-  options: { label?: string } = {},
+  options: { label?: string; url?: string } = {},
 ): Promise<DownloadResult> {
   const filepaths: string[] = [];
   let lastError = '';
@@ -351,7 +387,7 @@ export async function runDownload(
 
   return new Promise((resolve, reject) => {
     const fail = (raw: string) => {
-      const message = humanizeError(raw);
+      const message = humanizeError(raw, options.url);
       if (filepaths.length > 0) resolve({ filepaths, error: message });
       else reject(new Error(message));
     };

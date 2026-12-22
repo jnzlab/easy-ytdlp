@@ -9,19 +9,31 @@ import { showNote } from './ui.js';
 const INSTALL_SH = 'curl -fsSL https://deno.land/install.sh | sh';
 const INSTALL_PS = 'irm https://deno.land/install.ps1 | iex';
 
+function isYoutubeUrl(url: string): boolean {
+  try {
+    return /(?:^|\.)(?:youtube(?:-nocookie)?\.com|youtu\.be)$/i.test(
+      new URL(url).hostname,
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Failures that mean "yt-dlp could not solve YouTube's JS challenge".
  * Shared with downloader.humanizeError so the message we print and the
  * offer to install Deno always agree on what counts as a runtime issue.
+ *
+ * YouTube also signals this with a bare 403, which on any other site means
+ * something Deno cannot fix, so that only counts for YouTube.
  */
-export function isJsRuntimeError(message: string): boolean {
-  const lower = message.toLowerCase();
+export function isJsRuntimeError(message: string, url = ''): boolean {
+  if (/javascript runtime|\bjs challenge|\bn challenge/i.test(message)) {
+    return true;
+  }
   return (
-    lower.includes('http error 403') ||
-    lower.includes('403: forbidden') ||
-    lower.includes('javascript runtime') ||
-    lower.includes('js challenge') ||
-    lower.includes('n challenge')
+    /http error 403|403: forbidden/i.test(message) &&
+    (isYoutubeUrl(url) || /\[youtube/i.test(message))
   );
 }
 

@@ -34,7 +34,7 @@ describe('runDownload', () => {
 
     await expect(
       runDownload(ytDlp, ['https://example.com/v']),
-    ).rejects.toThrow(/blocked|403/);
+    ).rejects.toThrow(/^The site refused the download/);
   });
 
   it('rejects when yt-dlp exits with a non-zero code', async () => {
@@ -45,6 +45,51 @@ describe('runDownload', () => {
     await expect(
       runDownload(ytDlp, ['https://example.com/v']),
     ).rejects.toThrow(/not supported/);
+  });
+});
+
+describe('error messages', () => {
+  const explain = async (stderr: string, url = 'https://example.com/v') => {
+    const { ytDlp } = makeFakeYtDlp([
+      { exit: 'error', stderr, errorMessage: `\nError code: 1\n\nStderr:\n${stderr}` },
+    ]);
+    return runDownload(ytDlp, [url], { url }).then(
+      () => '',
+      (err: Error) => err.message,
+    );
+  };
+
+  it('does not mistake "geo" in a name for a region block', async () => {
+    const notFound = 'ERROR: [generic] george-orwell: HTTP Error 404: Not Found';
+    expect(await explain(notFound)).toBe(notFound);
+    expect(
+      await explain(
+        'ERROR: [youtube] x: The uploader has not made this video available in your country',
+        'https://youtu.be/dQw4w9WgXcQ',
+      ),
+    ).toMatch(/geo-restricted/);
+  });
+
+  it('blames ffmpeg only when it is what failed', async () => {
+    const warning = 'WARNING: ffmpeg not found. The downloaded format may not be the best available';
+    expect(
+      await explain(`${warning}\nERROR: [generic] x: HTTP Error 404: Not Found`),
+    ).not.toMatch(/Install ffmpeg/);
+    expect(
+      await explain('ERROR: Postprocessing: ffprobe and ffmpeg not found. Please install'),
+    ).toMatch(/Install ffmpeg/);
+    expect(await explain('ERROR: Postprocessing: Conversion failed!')).toMatch(
+      /could not process/,
+    );
+  });
+
+  it('points at the JS runtime for a 403 from YouTube', async () => {
+    expect(
+      await explain(
+        'ERROR: unable to download video data: HTTP Error 403: Forbidden',
+        'https://youtu.be/dQw4w9WgXcQ',
+      ),
+    ).toMatch(/JavaScript runtime/);
   });
 });
 

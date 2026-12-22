@@ -31,7 +31,9 @@ function fakeDenoDir(): string {
 describe('isJsRuntimeError', () => {
   it('matches the failures a JS runtime fixes', () => {
     expect(isJsRuntimeError('ERROR: unable to solve n challenge')).toBe(true);
-    expect(isJsRuntimeError('HTTP Error 403: Forbidden')).toBe(true);
+    expect(
+      isJsRuntimeError('HTTP Error 403: Forbidden', 'https://youtu.be/dQw4w9WgXcQ'),
+    ).toBe(true);
     expect(
       isJsRuntimeError('No JavaScript runtime available for this extractor'),
     ).toBe(true);
@@ -43,7 +45,14 @@ describe('isJsRuntimeError', () => {
     ).toBe(true);
   });
 
+  it('does not blame YouTube for a 403 from another site', () => {
+    const message = 'ERROR: unable to download video data: HTTP Error 403: Forbidden';
+    expect(isJsRuntimeError(message, 'https://vimeo.com/123')).toBe(false);
+    expect(isJsRuntimeError(message, 'https://notyoutube.com/v')).toBe(false);
+  });
+
   it('ignores unrelated failures', () => {
+    expect(isJsRuntimeError('ERROR: login challenge required')).toBe(false);
     expect(isJsRuntimeError('ffmpeg not found')).toBe(false);
     expect(isJsRuntimeError('This video is private')).toBe(false);
   });

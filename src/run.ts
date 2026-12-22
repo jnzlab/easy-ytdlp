@@ -68,7 +68,7 @@ async function runDownloads(
     const flags = buildFlags({ ...answers, subtitles, urls: [url] });
 
     try {
-      const result = await runDownload(ytDlp, flags, { label });
+      const result = await runDownload(ytDlp, flags, { label, url });
       filepaths.push(...result.filepaths);
       if (result.error) failures.push({ url, message: result.error });
     } catch (err) {
@@ -136,7 +136,7 @@ export async function downloadAndReport(
     }
 
     const jsRuntimeFailures = failures.filter((f) =>
-      isJsRuntimeError(f.message),
+      isJsRuntimeError(f.message, f.url),
     );
     if (
       attempt === 0 &&

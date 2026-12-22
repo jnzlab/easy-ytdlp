@@ -30,6 +30,9 @@
 - The progress bar moves for fragmented (HLS/DASH) downloads.
 - "Merging…", "Extracting audio…" and similar steps show up after the download
   instead of a bar that sits at 100%.
+- Error explanations match the actual problem: "geo" in a title is not a region
+  block, a 403 from another site is not blamed on YouTube, and ffmpeg is only
+  called missing when it is. Errors are no longer printed twice.
 
 ## 1.2.2 - 2026-12-04
 

@@ -160,7 +160,10 @@ async function gatherMetadata(
 
     if (
       attempt === 0 &&
-      reasons.some(isJsRuntimeError) &&
+      metaResults.some(
+        (r, i) =>
+          r.status === 'rejected' && isJsRuntimeError(String(r.reason), urls[i]),
+      ) &&
       (await offerDenoInstall())
     ) {
       continue;
