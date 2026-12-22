@@ -75,6 +75,12 @@ export interface VideoFormat {
   acodec?: string | null;
   ext?: string;
   resolution?: string;
+  /** Bytes, when the site reports them. */
+  filesize?: number | null;
+  /** Bytes, estimated by yt-dlp. */
+  filesize_approx?: number | null;
+  /** Total bitrate in kbit/s. */
+  tbr?: number | null;
 }
 
 export interface VideoMeta {

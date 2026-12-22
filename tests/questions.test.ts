@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   availableResolutions,
+  downloadSize,
+  formatSize,
   availableSubtitleLangs,
   defaultAutoCaptions,
   isPlaylistUrl,
@@ -78,6 +80,51 @@ describe('defaultAutoCaptions', () => {
 
   it('keeps everything on sites without translated captions', () => {
     expect(defaultAutoCaptions(['en', 'es'])).toEqual(['en', 'es']);
+  });
+});
+
+describe('downloadSize', () => {
+  // As yt-dlp lists them: worst first
+  const meta: VideoMeta = {
+    duration: 80,
+    formats: [
+      { vcodec: 'none', acodec: 'none', height: 90 },
+      { vcodec: 'none', acodec: 'mp4a', filesize: 900 },
+      { vcodec: 'none', acodec: 'opus', filesize: 1000 },
+      { vcodec: 'avc1', acodec: 'mp4a', height: 360, filesize_approx: 5000 },
+      { vcodec: 'avc1', acodec: 'none', height: 720, filesize: 9000 },
+      { vcodec: 'av01', acodec: 'none', height: 720, filesize: 7000 },
+      { vcodec: 'av01', acodec: 'none', height: 1080, tbr: 2 },
+    ],
+  };
+
+  it('adds the best audio to the best video within the cap', () => {
+    expect(downloadSize(meta, { cap: 720 })).toBe(8000);
+    expect(downloadSize(meta, { cap: 1000 })).toBe(8000);
+    // No size given: bitrate times duration
+    expect(downloadSize(meta, {})).toBe(20_000 + 1000);
+  });
+
+  it('adds no audio when there already is some, or none is wanted', () => {
+    expect(downloadSize(meta, { cap: 360 })).toBe(5000);
+    expect(downloadSize(meta, { cap: 720, audio: false })).toBe(7000);
+    expect(downloadSize(meta, { video: false })).toBe(1000);
+  });
+
+  it('is undefined when any part is unknown', () => {
+    expect(downloadSize({}, {})).toBeUndefined();
+    expect(
+      downloadSize({ formats: [{ vcodec: 'av01', acodec: 'none', height: 720 }] }, {}),
+    ).toBeUndefined();
+  });
+
+  it('prints sizes the way file managers do', () => {
+    expect([9_119_316, 243_768_398, 1_340_000_000, 52_000].map(formatSize)).toEqual([
+      '9.1 MB',
+      '244 MB',
+      '1.3 GB',
+      '52 KB',
+    ]);
   });
 });
 

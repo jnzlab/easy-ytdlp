@@ -245,9 +245,10 @@ async function runWizard(urlsArg?: string[], opts: CliOptions = {}) {
 
   let answers: Answers;
   while (true) {
-    answers = await askQuestions(primary.url, primary.meta, given, (u, o) =>
-      fetchMetadata(ytDlp, u, o),
-    );
+    answers = await askQuestions(primary.url, primary.meta, given, {
+      fetchMeta: (u, o) => fetchMetadata(ytDlp, u, o),
+      all: urls.map((u) => videoInfos.find((v) => v.url === u)?.meta ?? {}),
+    });
     // Use all user-provided URLs. The questions may have replaced the first one
     // with the videos chosen from its playlist.
     const chosen = answers.urls;

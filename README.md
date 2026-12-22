@@ -74,7 +74,7 @@ npx @jnzlab/easy-ytdlp "https://www.youtube.com/watch?v=…"
 Guided choices for:
 
 - Video (+ audio), audio-only, video-only, subtitles-only, thumbnail-only
-- Quality caps (`-S res:…`) and available resolutions from metadata
+- The resolutions a video really has, each with its download size; quality caps (`-S res:…`) for playlists
 - Containers, audio formats, subtitle languages / embed vs file
 - Playlist: this video, whole playlist, or index range
 - Output folder + plain-English filename templates

@@ -126,12 +126,12 @@ describe('choosing videos from a playlist', () => {
 
   it('lists the playlist behind a video link only when asked to', async () => {
     const fetchMeta = vi.fn(async () => list);
-    await askQuestions(IN_LIST, {}, {}, fetchMeta);
+    await askQuestions(IN_LIST, {}, {}, { fetchMeta });
     expect(fetchMeta).not.toHaveBeenCalled();
 
     vi.mocked(p.select).mockResolvedValueOnce('choose');
     vi.mocked(p.multiselect).mockResolvedValueOnce(['3']);
-    const answers = await askQuestions(IN_LIST, {}, {}, fetchMeta);
+    const answers = await askQuestions(IN_LIST, {}, {}, { fetchMeta });
 
     expect(fetchMeta).toHaveBeenCalledWith(IN_LIST, { wholePlaylist: true });
     expect(answers.urls).toEqual(['https://youtu.be/ccccccccccc']);
@@ -139,12 +139,61 @@ describe('choosing videos from a playlist', () => {
 
   it('asks again when the playlist cannot be loaded', async () => {
     vi.mocked(p.select).mockResolvedValueOnce('choose');
-    const answers = await askQuestions(IN_LIST, {}, {}, async () => {
-      throw new Error('offline');
+    const answers = await askQuestions(IN_LIST, {}, {}, {
+      fetchMeta: async () => {
+        throw new Error('offline');
+      },
     });
 
     expect(p.log.error).toHaveBeenCalledWith('offline');
     expect(answers.playlist).toEqual({ kind: 'single' });
+  });
+});
+
+describe('sizes in the quality question', () => {
+  const VIDEO = 'https://youtu.be/aaaaaaaaaaa';
+  const format = (height: number, filesize?: number) => ({
+    height,
+    filesize,
+    vcodec: 'av01',
+    acodec: 'none',
+  });
+  const audio = { vcodec: 'none', acodec: 'opus', filesize: 3_000_000 };
+  const meta: VideoMeta = {
+    formats: [audio, format(720, 17_000_000), format(2160, 240_000_000)],
+  };
+  const labels = () =>
+    vi
+      .mocked(p.select)
+      .mock.calls.find(([o]) => o.message.startsWith('Video quality?'))![0]
+      .options.map((o) => (o as { label: string }).label);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('lists each resolution with its size', async () => {
+    const answers = await askQuestions(VIDEO, meta);
+    expect(labels()).toEqual(['2160p  243 MB  (best)', '720p    20 MB']);
+    expect(answers.videoQuality).toBe('best');
+
+    vi.mocked(p.select).mockResolvedValueOnce('video').mockResolvedValueOnce('720');
+    expect((await askQuestions(VIDEO, meta)).videoQuality).toEqual({ height: 720 });
+  });
+
+  it('adds up several videos, and only when all sizes are known', async () => {
+    const small: VideoMeta = { formats: [audio, format(720, 7_000_000)] };
+    await askQuestions(VIDEO, meta, {}, { all: [meta, small] });
+    expect(labels()).toEqual(['2160p  253 MB  (best)', '720p    30 MB']);
+
+    vi.clearAllMocks();
+    await askQuestions(VIDEO, meta, {}, { all: [meta, {}] });
+    expect(labels()).toEqual(['2160p  (best)', '720p']);
+  });
+
+  it('shows no sizes for a playlist, whose other videos are unknown', async () => {
+    await askQuestions(IN_LIST, meta, { playlist: { kind: 'all' } });
+    expect(labels()).toContain('Up to 1080p');
   });
 });
 

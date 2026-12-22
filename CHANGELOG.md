@@ -8,6 +8,8 @@
   pick "Choose videos…" and tick them off a list showing each title and length.
   This also works for channels, and for a video link that is part of a playlist.
 - Playlists show their total running time.
+- The quality question lists the resolutions the video really has, each with its
+  download size. For several links, the sizes are added up.
 
 ## 1.3.0 - 2026-12-22
 

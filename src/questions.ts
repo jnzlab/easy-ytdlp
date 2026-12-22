@@ -10,6 +10,7 @@ import type {
   MediaMode,
   PlaylistMode,
   SubtitleMode,
+  VideoFormat,
   VideoMeta,
   VideoQuality,
 } from './types.js';
@@ -55,18 +56,78 @@ export function formatDuration(seconds?: number): string {
   return `${s}s`;
 }
 
+/** e.g. "9.1 MB", "244 MB", "1.3 GB" */
+export function formatSize(bytes: number): string {
+  const [value, unit] =
+    bytes >= 1e9 ? [bytes / 1e9, 'GB'] : bytes >= 1e6 ? [bytes / 1e6, 'MB'] : [bytes / 1e3, 'KB'];
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${unit}`;
+}
+
+const hasVideo = (f: VideoFormat) =>
+  Boolean(f.height && f.vcodec && f.vcodec !== 'none');
+
 /**
- * Unique resolutions from formats that have video. Uses the smaller dimension,
- * as yt-dlp's `res` sort does, so a vertical 1080x1920 video is 1080p.
+ * The smaller dimension, as in yt-dlp's `res` sort, so a vertical 1080x1920
+ * video is 1080p.
  */
+const resolutionOf = (f: VideoFormat) => Math.min(f.height!, f.width ?? f.height!);
+
+/** Unique resolutions from formats that have video, highest first. */
 export function availableResolutions(meta: VideoMeta): number[] {
-  const resolutions = new Set<number>();
-  for (const f of meta.formats ?? []) {
-    if (f.height && f.vcodec && f.vcodec !== 'none') {
-      resolutions.add(Math.min(f.height, f.width ?? f.height));
-    }
+  const resolutions = (meta.formats ?? []).filter(hasVideo).map(resolutionOf);
+  return [...new Set(resolutions)].sort((a, b) => b - a);
+}
+
+/**
+ * Bytes yt-dlp will download for one video, or undefined when the site doesn't
+ * say. Mirrors its choice of formats (see `buildFlags`): the best one within
+ * the resolution cap, plus the best audio unless the video already has sound.
+ */
+export function downloadSize(
+  meta: VideoMeta,
+  want: { cap?: number; video?: boolean; audio?: boolean },
+): number | undefined {
+  const { cap = Infinity, video = true, audio = true } = want;
+  const formats = meta.formats ?? [];
+  const parts: (VideoFormat | undefined)[] = [];
+
+  if (video) {
+    const candidates = formats.filter(
+      (f) => hasVideo(f) && (audio || f.acodec === 'none'),
+    );
+    const resolutions = candidates.map(resolutionOf);
+    const within = resolutions.filter((r) => r <= cap);
+    const picked = within.length > 0 ? Math.max(...within) : Math.min(...resolutions);
+    // yt-dlp lists formats from worst to best.
+    parts.push(candidates.filter((f) => resolutionOf(f) === picked).at(-1));
   }
-  return [...resolutions].sort((a, b) => b - a);
+  if (audio && (!video || parts[0]?.acodec === 'none')) {
+    parts.push(
+      formats.filter((f) => f.vcodec === 'none' && f.acodec !== 'none').at(-1),
+    );
+  }
+
+  let total = 0;
+  for (const part of parts) {
+    const bytes =
+      part?.filesize ??
+      part?.filesize_approx ??
+      (part?.tbr && meta.duration ? (part.tbr * 1000 * meta.duration) / 8 : undefined);
+    if (!bytes) return undefined;
+    total += bytes;
+  }
+  return total;
+}
+
+/** Combined size of several videos; undefined unless every one is known. */
+function totalSize(
+  metas: VideoMeta[],
+  want: Parameters<typeof downloadSize>[1],
+): number | undefined {
+  const sizes = metas.map((meta) => downloadSize(meta, want));
+  return sizes.length > 0 && sizes.every((size) => size != null)
+    ? sizes.reduce<number>((sum, size) => sum + size!, 0)
+    : undefined;
 }
 
 export interface SubtitleChoices {
@@ -458,16 +519,24 @@ async function askOutputDir(): Promise<string> {
  * Run the full adaptive question flow and return Answers. Questions already
  * answered on the command line (`given`) are skipped.
  */
+export interface WizardContext {
+  fetchMeta?: FetchMeta;
+  /** Metadata of every pasted link, `{}` where unknown. Defaults to `meta`. */
+  all?: VideoMeta[];
+}
+
 export async function askQuestions(
   url: string,
   meta: VideoMeta,
   given: Presets = {},
-  fetchMeta?: FetchMeta,
+  { fetchMeta, all = [meta] }: WizardContext = {},
 ): Promise<Answers> {
   const { playlist, urls }: PlaylistScope =
     !given.playlist && isPlaylistUrl(url, meta)
       ? await askPlaylistScope(url, meta, fetchMeta)
       : { playlist: given.playlist ?? { kind: 'auto' }, urls: [url] };
+  // Formats describe the pasted video, not the rest of its playlist.
+  const videos = playlist.kind === 'auto' || playlist.kind === 'single' ? all : [];
 
   const mode = given.mode ?? (await p.select({
     message: 'What do you want to download?',
@@ -482,9 +551,9 @@ export async function askQuestions(
   exitOnCancel(mode);
   const selectedMode = mode as MediaMode;
 
-  const hasVideo = selectedMode === 'video' || selectedMode === 'video-only';
-  let videoQuality = hasVideo ? given.videoQuality : undefined;
-  let container: ContainerPref | undefined = hasVideo
+  const wantsVideo = selectedMode === 'video' || selectedMode === 'video-only';
+  let videoQuality = wantsVideo ? given.videoQuality : undefined;
+  let container: ContainerPref | undefined = wantsVideo
     ? (given.container ?? 'best')
     : undefined;
   let audioFormat = selectedMode === 'audio' ? given.audioFormat : undefined;
@@ -499,45 +568,44 @@ export async function askQuestions(
     given.sponsorBlock && 'sponsorblock',
   ].filter((extra) => typeof extra === 'string');
 
-  if (hasVideo && !videoQuality) {
-    const resolutions = availableResolutions(meta);
-    const qualityOpts: { value: string; label: string }[] = [
-      { value: 'best', label: 'Best available' },
-      { value: '1080', label: 'Up to 1080p' },
-      { value: '720', label: 'Up to 720p' },
-      { value: '480', label: 'Up to 480p' },
-    ];
-    if (resolutions.length > 0) {
-      qualityOpts.push({
-        value: 'pick',
-        label: 'Choose from available resolutions…',
-      });
-    }
+  if (wantsVideo && !videoQuality) {
+    const resolutions = [...new Set(videos.flatMap(availableResolutions))].sort(
+      (a, b) => b - a,
+    );
+    const audio = selectedMode === 'video';
+    const sizes = resolutions.map((cap) => totalSize(videos, { cap, audio }));
 
     const q = await p.select({
-      message: 'Video quality?',
-      options: qualityOpts,
+      message:
+        videos.length > 1 && sizes.some((size) => size != null)
+          ? `Video quality? (sizes are for all ${videos.length} videos)`
+          : 'Video quality?',
+      options:
+        resolutions.length > 0
+          ? resolutions.map((resolution, i) => ({
+              value: i === 0 ? 'best' : String(resolution),
+              label: [
+                `${resolution}p`.padEnd(5),
+                sizes[i] == null ? '' : formatSize(sizes[i]).padStart(6),
+                i === 0 ? '(best)' : '',
+              ]
+                .filter(Boolean)
+                .join('  ')
+                .trimEnd(),
+            }))
+          : [
+              { value: 'best', label: 'Best available' },
+              { value: '1080', label: 'Up to 1080p' },
+              { value: '720', label: 'Up to 720p' },
+              { value: '480', label: 'Up to 480p' },
+            ],
     });
     exitOnCancel(q);
-
-    if (q === 'pick') {
-      const picked = await p.select({
-        message: 'Available resolutions',
-        options: resolutions.map((h) => ({
-          value: String(h),
-          label: `Up to ${h}p`,
-        })),
-      });
-      exitOnCancel(picked);
-      videoQuality = { height: Number(picked) };
-    } else if (q === 'best') {
-      videoQuality = 'best';
-    } else {
-      videoQuality = q as '1080' | '720' | '480';
-    }
+    videoQuality = q === 'best' ? 'best' : { height: Number(q) };
   }
 
   if (selectedMode === 'audio' && !audioFormat) {
+    const size = totalSize(videos, { video: false });
     const fmt = await p.select({
       message: 'Audio format?',
       options: [
@@ -546,7 +614,10 @@ export async function askQuestions(
         { value: 'opus' as AudioFormat, label: 'opus' },
         { value: 'flac' as AudioFormat, label: 'flac' },
         { value: 'wav' as AudioFormat, label: 'wav' },
-        { value: 'best' as AudioFormat, label: 'Best (no convert)' },
+        {
+          value: 'best' as AudioFormat,
+          label: `Best (no convert)${size == null ? '' : ` · ${formatSize(size)}`}`,
+        },
       ],
     });
     exitOnCancel(fmt);
@@ -586,7 +657,7 @@ export async function askQuestions(
         });
   exitOnCancel(customize);
 
-  if (customize && hasVideo && !given.container) {
+  if (customize && wantsVideo && !given.container) {
     const c = await p.select({
       message: 'Container preference?',
       options: [
