@@ -120,7 +120,7 @@ async function gatherMetadata(
       const r = metaResults[i]!;
       const u = urls[i]!;
       if (r.status === 'fulfilled') {
-        const m = r.value as VideoMeta;
+        const m = r.value;
         const isPlaylist = m._type === 'playlist';
         videoInfos.push({
           url: u,
@@ -300,7 +300,7 @@ program
     '--no-auto-subs',
     'Only use manual subtitles; never fall back to auto-generated captions',
   )
-  .option('--playlist <mode>', 'Playlist mode: single, all, range')
+  .option('--playlist <mode>', 'Playlist mode: auto, single, all, range')
   .option('--playlist-range <range>', 'Playlist range for --playlist range, for example 2:5')
   .option('--embed-thumbnail', 'Embed thumbnail as cover art')
   .option('--embed-metadata', 'Embed metadata')

@@ -7,7 +7,7 @@ export type Scenario = {
   code?: number;
   stderr?: string;
   stdout?: string;
-  /** What getVideoInfo should resolve with on success. */
+  /** The JSON object execPromise should print on success. */
   meta?: unknown;
   /** Error message for exit: 'error' scenarios. */
   errorMessage?: string;
@@ -15,7 +15,7 @@ export type Scenario = {
 
 /**
  * Fake YTDlpWrapInstance that replays a script of scenarios, one per
- * exec()/getVideoInfo() call, and records every args array.
+ * exec()/execPromise() call, and records every args array.
  */
 export function makeFakeYtDlp(scenarios: Scenario[]): {
   ytDlp: YTDlpWrapInstance;
@@ -60,7 +60,7 @@ export function makeFakeYtDlp(scenarios: Scenario[]): {
       return emitter;
     },
 
-    getVideoInfo(args: string[]) {
+    execPromise(args: string[]) {
       calls.push(args);
       const scenario = next();
       i += 1;
@@ -68,7 +68,9 @@ export function makeFakeYtDlp(scenarios: Scenario[]): {
       if (scenario.exit === 'error') {
         return Promise.reject(new Error(scenario.errorMessage ?? 'boom'));
       }
-      return Promise.resolve(scenario.meta ?? { id: 'x', title: 'T' });
+      return Promise.resolve(
+        JSON.stringify(scenario.meta ?? { id: 'x', title: 'T' }),
+      );
     },
   };
 

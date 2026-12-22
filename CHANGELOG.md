@@ -7,6 +7,12 @@
 - A playlist with a removed or private video no longer ends in "Failed" with
   nothing listed. The videos that were saved are reported, along with the error
   for the one that was not.
+- "Just this video" (and `--playlist single`) downloads one video from any
+  playlist, channel or feed. Only YouTube `list=` links were recognized before;
+  every other playlist was downloaded in full. The wizard also now shows the
+  title and video count of those links and asks how much to download.
+- Without `--playlist`, each link is followed on its own terms, so a playlist
+  link and a video link can be mixed in one run.
 
 ## 1.2.2 - 2026-12-04
 

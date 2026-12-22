@@ -50,7 +50,7 @@ Useful flags:
 - `--container best|mp4|mkv|webm`
 - `--audio-format best|mp3|m4a|opus|flac|wav`
 - `--subs none|embed|write|both --sub-langs en,es` (add `--no-auto-subs` for manual subtitles only)
-- `--playlist single|all|range --playlist-range 2:5` (defaults to `all` for a playlist link, `single` otherwise)
+- `--playlist auto|single|all|range --playlist-range 2:5` (default `auto`: a playlist link downloads in full, a video link just that video)
 - `--filename title|title-channel|title-date`
 - `--embed-thumbnail --embed-metadata --sponsorblock`
 

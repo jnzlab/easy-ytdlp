@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   fetchMetadata,
-  isPlaylistOnlyUrl,
   runDownload,
 } from '../src/downloader.js';
 import { makeFakeYtDlp } from './fake-yt-dlp.js';
@@ -65,165 +64,80 @@ describe('runDownload with a partly failed playlist', () => {
   });
 });
 
-describe('isPlaylistOnlyUrl', () => {
-  it('detects bare playlist URLs', () => {
-    expect(
-      isPlaylistOnlyUrl('https://www.youtube.com/playlist?list=PL123'),
-    ).toBe(true);
-    expect(
-      isPlaylistOnlyUrl('https://music.youtube.com/playlist?list=PL123'),
-    ).toBe(true);
-    // A `list` param with no video id on a watch page is still playlist-only
-    expect(isPlaylistOnlyUrl('https://www.youtube.com/watch?list=PL123')).toBe(
-      true,
-    );
-  });
-
-  it('does not flag URLs that name a concrete video', () => {
-    expect(
-      isPlaylistOnlyUrl(
-        'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123',
-      ),
-    ).toBe(false);
-    expect(
-      isPlaylistOnlyUrl('https://youtu.be/dQw4w9WgXcQ?list=PL123'),
-    ).toBe(false);
-    expect(
-      isPlaylistOnlyUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ?list=PL123'),
-    ).toBe(false);
-  });
-
-  it('ignores non-YouTube and malformed URLs', () => {
-    expect(isPlaylistOnlyUrl('https://example.com/playlist?list=PL123')).toBe(
-      false,
-    );
-    expect(isPlaylistOnlyUrl('not a url')).toBe(false);
-  });
-});
-
 describe('fetchMetadata', () => {
-  it('passes --no-playlist for video URLs and returns the metadata as-is', async () => {
+  it('returns video metadata as-is', async () => {
     const { ytDlp, calls } = makeFakeYtDlp([
-      {
-        exit: 'close',
-        code: 0,
-        meta: { id: 'x', title: 'T', playlist: 'Some PL', playlist_count: 20 },
-      },
+      { exit: 'close', meta: { _type: 'video', id: 'x', title: 'T' } },
     ]);
 
-    const meta = (await fetchMetadata(
+    const meta = await fetchMetadata(
       ytDlp,
       'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123',
-    )) as { id: string };
+    );
 
+    expect(meta).toEqual({ _type: 'video', id: 'x', title: 'T' });
+    // A video link inside a playlist must describe the video, not the list.
     expect(calls[0]).toContain('--no-playlist');
-    expect(calls[0]).not.toContain('--flat-playlist');
-    expect(meta.id).toBe('x');
   });
 
   it('never lets a missing pre-merged format abort the metadata fetch', async () => {
-    const { ytDlp, calls } = makeFakeYtDlp([
-      { exit: 'close', code: 0, meta: { id: 'x', title: 'T' } },
-      { exit: 'close', code: 0, meta: [{ id: 'a', title: 'A' }] },
-    ]);
+    const { ytDlp, calls } = makeFakeYtDlp([{ exit: 'close' }]);
 
     await fetchMetadata(ytDlp, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-    await fetchMetadata(ytDlp, 'https://www.youtube.com/playlist?list=PL123');
 
-    for (const args of calls) {
-      // yt-dlp-wrap injects `-f best` (which YouTube often can't satisfy)
-      // unless a format flag is already present.
-      expect(args).toContain('-f');
-      expect(args).not.toContain('best');
-      expect(args).toContain('--ignore-no-formats-error');
-      // The URL must stay last so flags aren't parsed as extra URLs.
-      expect(args[args.length - 1]).toMatch(/^https:/);
-    }
+    expect(calls[0]).toContain('--ignore-no-formats-error');
+    // The URL must stay last so flags aren't parsed as extra URLs.
+    expect(calls[0]!.at(-1)).toMatch(/^https:/);
   });
 
-  it('uses --flat-playlist for bare playlist URLs and normalizes entries', async () => {
+  it('describes a playlist from any site without extracting every entry', async () => {
+    // Regression: only YouTube `list=` links were recognized, so a feed or
+    // channel was fetched in full and shown as "Unknown title".
     const { ytDlp, calls } = makeFakeYtDlp([
       {
         exit: 'close',
-        code: 0,
-        meta: [
-          {
-            id: 'a',
-            title: 'Video A',
-            _type: 'url',
-            playlist: 'My Mix',
-            playlist_title: 'My Mix',
-            playlist_uploader: 'Some Channel',
-            playlist_count: 2,
-            n_entries: 2,
-          },
-          { id: 'b', title: 'Video B', _type: 'url', playlist: 'My Mix' },
-        ],
-      },
-    ]);
-
-    const meta = (await fetchMetadata(
-      ytDlp,
-      'https://www.youtube.com/playlist?list=PL123',
-    )) as {
-      _type: string;
-      title: string;
-      uploader: string;
-      playlist_count: number;
-      entries: unknown[];
-    };
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toContain('--flat-playlist');
-    expect(calls[0]).not.toContain('--no-playlist');
-    expect(meta._type).toBe('playlist');
-    expect(meta.title).toBe('My Mix');
-    expect(meta.uploader).toBe('Some Channel');
-    expect(meta.playlist_count).toBe(2);
-    expect(meta.entries).toHaveLength(2);
-  });
-
-  it('normalizes a single-entry playlist object', async () => {
-    const { ytDlp } = makeFakeYtDlp([
-      {
-        exit: 'close',
-        code: 0,
         meta: {
-          id: 'a',
-          title: 'Only',
-          _type: 'url',
-          playlist: 'Solo',
-          playlist_title: 'Solo',
-          playlist_uploader: 'Chan',
-          n_entries: 1,
+          _type: 'playlist',
+          title: 'My Feed',
+          playlist_count: 3,
+          entries: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
         },
       },
     ]);
 
-    const meta = (await fetchMetadata(
-      ytDlp,
-      'https://www.youtube.com/playlist?list=PL1',
-    )) as { _type: string; title: string; playlist_count: number };
-
-    expect(meta._type).toBe('playlist');
-    expect(meta.title).toBe('Solo');
-    expect(meta.playlist_count).toBe(1);
-  });
-
-  it('keeps a playlist shape for empty playlists', async () => {
-    const { ytDlp, calls } = makeFakeYtDlp([
-      { exit: 'close', code: 0, meta: [] },
-    ]);
-
-    const meta = (await fetchMetadata(
-      ytDlp,
-      'https://www.youtube.com/playlist?list=PLempty',
-    )) as { _type: string; playlist_count: number; entries: unknown[] };
+    const meta = await fetchMetadata(ytDlp, 'https://example.com/feed.xml');
 
     expect(calls[0]).toContain('--flat-playlist');
-    expect(meta._type).toBe('playlist');
+    expect(meta.title).toBe('My Feed');
+    expect(meta.playlist_count).toBe(3);
+  });
+
+  it('counts the videos of a channel, not its tabs', async () => {
+    const { ytDlp } = makeFakeYtDlp([
+      {
+        exit: 'close',
+        meta: {
+          _type: 'playlist',
+          playlist_count: 2,
+          entries: [
+            { _type: 'playlist', entries: [{ id: 'a' }, { id: 'b' }] },
+            { _type: 'playlist', entries: [{ id: 'c' }] },
+          ],
+        },
+      },
+    ]);
+
+    const meta = await fetchMetadata(ytDlp, 'https://www.youtube.com/@channel');
+    expect(meta.playlist_count).toBe(3);
+  });
+
+  it('handles an empty playlist', async () => {
+    const { ytDlp } = makeFakeYtDlp([
+      { exit: 'close', meta: { _type: 'playlist', entries: [] } },
+    ]);
+
+    const meta = await fetchMetadata(ytDlp, 'https://example.com/empty');
     expect(meta.playlist_count).toBe(0);
-    expect(meta.entries).toEqual([]);
   });
 
   it('rejects with a humanized error on failure', async () => {

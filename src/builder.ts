@@ -5,7 +5,6 @@ import type {
   FilenamePreset,
   VideoQuality,
 } from './types.js';
-import { isPlaylistOnlyUrl } from './downloader.js';
 
 const FILENAME_TEMPLATES: Record<FilenamePreset, string> = {
   title: '%(title)s.%(ext)s',
@@ -136,18 +135,17 @@ export function buildFlags(answers: Answers): string[] {
 
   // Playlist handling
   switch (answers.playlist.kind) {
-    case 'single': {
-      // `--no-playlist` only works when the URL refers to a video AND a
-      // playlist. For a bare playlist URL it is a no-op and yt-dlp would
-      // download every entry, so pin to the first item instead.
-      const firstUrl = answers.urls[0];
-      if (firstUrl && isPlaylistOnlyUrl(firstUrl)) {
-        flags.push('--playlist-items', '1');
-      } else {
-        flags.push('--no-playlist');
-      }
+    case 'auto':
+      // Only affects a URL that names a video AND a playlist; a link to a
+      // playlist itself still downloads in full.
+      flags.push('--no-playlist');
       break;
-    }
+    case 'single':
+      // `--no-playlist` alone would still download every entry of a playlist,
+      // channel or feed link, so pin to the first item too. yt-dlp ignores
+      // `--playlist-items` for a plain video.
+      flags.push('--no-playlist', '--playlist-items', '1');
+      break;
     case 'all':
       flags.push('--yes-playlist');
       break;

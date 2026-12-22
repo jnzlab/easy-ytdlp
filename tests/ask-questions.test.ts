@@ -73,6 +73,8 @@ describe('askQuestions playlist scope', () => {
     const answers = await askQuestions(VIDEO, {});
 
     expect(promptMessages().some((m) => /playlist/i.test(m))).toBe(false);
-    expect(answers.playlist).toEqual({ kind: 'single' });
+    // Not "single": these settings are shared with any other URLs in the run,
+    // and one of those may be a playlist.
+    expect(answers.playlist).toEqual({ kind: 'auto' });
   });
 });

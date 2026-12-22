@@ -13,7 +13,6 @@ import type {
   VideoMeta,
   VideoQuality,
 } from './types.js';
-import { isPlaylistOnlyUrl } from './downloader.js';
 import { loadPreferences, savePreferences } from './preferences.js';
 import { showNote } from './ui.js';
 
@@ -143,22 +142,6 @@ function isBarePlaylist(meta: VideoMeta): boolean {
 }
 
 /**
- * Playlist scope for `--yes` runs that don't pass `--playlist`, matching the
- * wizard's default: a bare playlist link means the whole playlist.
- *
- * Stays on "single" if any URL is a video inside a playlist, since
- * `--yes-playlist` would expand that video into its whole list. Plain video
- * URLs are unaffected by `--yes-playlist`, so they don't block it.
- */
-export function defaultPlaylistKind(urls: string[]): 'all' | 'single' {
-  const hasBarePlaylist = urls.some(isPlaylistOnlyUrl);
-  const hasVideoInPlaylist = urls.some(
-    (url) => isPlaylistUrl(url, {}) && !isPlaylistOnlyUrl(url),
-  );
-  return hasBarePlaylist && !hasVideoInPlaylist ? 'all' : 'single';
-}
-
-/**
  * Ask how much of a playlist to download.
  *
  * This runs for every playlist URL, not just when advanced options are
@@ -237,6 +220,9 @@ export function filenameLabel(preset: FilenamePreset): string {
 }
 
 export function playlistLabel(playlist: PlaylistMode): string {
+  if (playlist.kind === 'auto') {
+    return 'As linked (playlist links download in full)';
+  }
   if (playlist.kind === 'single') return 'Just this video';
   if (playlist.kind === 'all') return 'Whole playlist';
   return `Playlist items ${playlist.start}:${playlist.stop}`;
@@ -336,7 +322,7 @@ export async function askQuestions(
   let subMode: SubtitleMode = 'none';
   let subLangs: string[] = [];
   let subAuto = false;
-  let playlist: PlaylistMode = { kind: 'single' };
+  let playlist: PlaylistMode = { kind: 'auto' };
   let filenamePreset: FilenamePreset = 'title';
   let extras: string[] = [];
 

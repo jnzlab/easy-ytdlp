@@ -249,18 +249,20 @@ describe('buildFlags', () => {
     expect(flags).toContain('2:5');
   });
 
-  it('pins to the first item for a bare playlist URL in single mode', () => {
+  it('pins to the first item in single mode, whatever the site', () => {
+    // `--no-playlist` alone still downloads all of a playlist, channel or feed.
     const flags = buildFlags(
-      base({
-        urls: [
-          'https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf',
-        ],
-        playlist: { kind: 'single' },
-      }),
+      base({ urls: ['https://example.com/feed.xml'], playlist: { kind: 'single' } }),
     );
-    expect(flags).toContain('--playlist-items');
-    expect(flags).toContain('1');
-    expect(flags).not.toContain('--no-playlist');
+    expect(flags).toContain('--no-playlist');
+    expect(flags[flags.indexOf('--playlist-items') + 1]).toBe('1');
+  });
+
+  it('follows the link in auto mode', () => {
+    const flags = buildFlags(base({ playlist: { kind: 'auto' } }));
+    expect(flags).toContain('--no-playlist');
+    expect(flags).not.toContain('--yes-playlist');
+    expect(flags).not.toContain('--playlist-items');
   });
 
   it('maps filename presets', () => {

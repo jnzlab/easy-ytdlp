@@ -22,7 +22,7 @@ export type YTDlpWrapInstance = {
       stderr?: NodeJS.ReadableStream;
     };
   };
-  getVideoInfo(urlOrArgs: string | string[]): Promise<unknown>;
+  execPromise(args: string[]): Promise<string>;
   setBinaryPath(path: string): void;
   getBinaryPath(): string;
 };

@@ -28,6 +28,8 @@ export type SubtitleMode = 'none' | 'embed' | 'write' | 'both';
 
 /** Playlist download scope. */
 export type PlaylistMode =
+  /** Follow the link: a playlist link means all of it, a video link just that video. */
+  | { kind: 'auto' }
   | { kind: 'single' }
   | { kind: 'all' }
   | { kind: 'range'; start: number; stop: number };
@@ -88,4 +90,6 @@ export interface VideoMeta {
   automatic_captions?: Record<string, unknown[]>;
   thumbnail?: string;
   thumbnails?: unknown[];
+  /** Playlist entries; a channel nests one playlist per tab. */
+  entries?: VideoMeta[];
 }
