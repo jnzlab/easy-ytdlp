@@ -71,6 +71,14 @@ describe('DownloadProgress', () => {
     expect(text()).toContain('1 of 4 done  1 failed');
   });
 
+  it('names a single video picked from a playlist', () => {
+    const { progress, send, text } = run(['a'], 'A playlist');
+    progress.start(0);
+    send({ type: 'video', title: 'The one picked' });
+    expect(text()).toContain('The one picked');
+    expect(text()).not.toContain('A playlist');
+  });
+
   it('says how many videos there are once', () => {
     const { text } = run(['a', 'b']);
     expect(text().match(/2 videos/g)).toHaveLength(1);
@@ -80,7 +88,9 @@ describe('DownloadProgress', () => {
     const { progress, send, text } = run(['list']);
     progress.start(0);
     send({ type: 'video', title: 'One', count: 3 }, { type: 'saved', path: '/1' });
+    expect(text()).toContain('Getting the next video…');
     send({ type: 'video', title: 'Two', count: 3 });
+    expect(text()).not.toContain('Getting the next video…');
     expect(text()).toMatch(/✓ One +done/);
     expect(text()).toContain('▸ Two');
     expect(text()).toContain('and 1 more');

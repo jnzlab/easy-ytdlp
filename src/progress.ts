@@ -104,7 +104,11 @@ export class DownloadProgress {
     const single = count === 1;
 
     const { heading, details } = this.about;
-    const title = heading ?? (single ? items[0]!.title : `${count} videos`);
+    // One video picked from a playlist goes by its own name.
+    const title =
+      single && (items[0]!.isKnown || !heading)
+        ? items[0]!.title
+        : (heading ?? `${count} videos`);
     const top = [
       ...header(size, title, [single || !heading ? details : `${count} videos · ${details}`], t),
       '',
@@ -125,13 +129,17 @@ export class DownloadProgress {
     ];
 
     const active = items.find((item) => item.status === 'active');
-    const middle = active ? this.drawActive(active, columns, single) : [];
-    if (single) return [...top, ...middle, ...bottom];
 
     const before = items.filter((i) => i.status === 'done' || i.status === 'failed');
     const after = items.filter((i) => i.status === 'waiting');
     // Videos of a playlist whose titles are not known yet
     const unnamed = count - items.length;
+    const middle = active
+      ? this.drawActive(active, columns, single)
+      : unnamed
+        ? [t.dim('  Getting the next video…')]
+        : [];
+    if (single) return [...top, ...middle, ...bottom];
     const room = size.rows - top.length - middle.length - bottom.length;
 
     const line = (item: Item) => this.drawItem(item, columns);
@@ -139,7 +147,7 @@ export class DownloadProgress {
     if (roomy) {
       const blocks = [
         ...before.map((item) => [line(item)]),
-        ...(active ? [middle] : []),
+        ...(middle.length > 0 ? [middle] : []),
         ...after.map((item) => [line(item)]),
         ...(unnamed ? [[t.dim(`  and ${unnamed} more`)]] : []),
       ];
