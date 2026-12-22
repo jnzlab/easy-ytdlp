@@ -145,6 +145,7 @@ export async function runWizard(
     const outcome = await screen.ask(
       (size) => form.view(size),
       (key) => form.key(key),
+      { mouse: true },
     );
     if (outcome === 'quit') return undefined;
 

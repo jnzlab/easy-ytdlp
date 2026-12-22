@@ -60,6 +60,7 @@ Rick Astley · 3:33 · youtube.com
 ```
 
 - `↑` `↓` move between rows, `←` `→` change a row, and Enter downloads.
+- Or use the mouse: click any option, video, the folder or the Download button, and scroll long lists with the wheel. To select text on this screen, hold Shift while dragging (Option in iTerm2, Fn in the macOS Terminal).
 - `m` shows more: file name style, cover image, video details and sponsor skipping. `c` then shows the yt-dlp command.
 - For a playlist link, set "Videos" to the whole playlist, a range, or "Choose" to tick videos off a list. A video link that happens to be part of a playlist starts with just that video.
 - Several links share the same settings, and their sizes are added up.

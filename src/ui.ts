@@ -10,12 +10,13 @@ export function contentWidth(pad = 8): number {
 const WIDE_RE =
   /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u;
 const ZERO_WIDTH_RE = /[\p{M}\u200b-\u200f\ufe00-\ufe0f]/u;
-const ANSI_RE = /\x1b\[[0-9;]*m/g;
+/** Colours, and the marks around clickable text (see `clickable`). */
+const ANSI_RE = /\x1b\[[0-9;]*[mz]/g;
 
 const charWidth = (char: string) =>
   ZERO_WIDTH_RE.test(char) ? 0 : WIDE_RE.test(char) ? 2 : 1;
 
-/** Terminal columns a text takes up, ignoring colours. */
+/** Terminal columns a text takes up, ignoring colours and marks. */
 export function textWidth(text: string): number {
   return [...text.replace(ANSI_RE, '')].reduce((sum, c) => sum + charWidth(c), 0);
 }

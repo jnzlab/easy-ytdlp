@@ -19,6 +19,8 @@
 
 ### Added
 
+- The settings screen works with the mouse too: click an option, a video in the
+  list, the folder or a key hint, and scroll long lists with the wheel.
 - Choose which videos of a playlist to download. Set "Videos" to "Choose" and
   tick them off a list showing each title and length. This also works for
   channels, and for a video link that is part of a playlist.

@@ -15,6 +15,7 @@ import {
 } from './media.js';
 import type { Presets } from './options.js';
 import {
+  clickable,
   header,
   hints,
   TextInput,
@@ -74,6 +75,21 @@ type Row =
   | { kind: 'list'; id: ListId; items: { value: string; label: string; right: string }[] }
   | { kind: 'text'; id: TextId; label: string };
 
+/** What pressing the key named in a hint does, so that clicking it does too. */
+const HINT_KEYS: Record<string, Key> = {
+  esc: { name: 'escape' },
+  tab: { name: 'tab' },
+  space: { name: 'space', text: ' ' },
+  a: { name: 'text', text: 'a' },
+  m: { name: 'text', text: 'm' },
+  c: { name: 'text', text: 'c' },
+};
+
+/** Lines a list moves with each step of the mouse wheel. */
+const WHEEL_STEP = 3;
+
+type Outcome = 'start' | 'quit' | undefined;
+
 const LABEL_WIDTH = 13;
 const DEFAULT_RESOLUTION = 1080;
 
@@ -106,6 +122,11 @@ export class SettingsForm {
   private showMore: boolean;
   private showCommand = false;
   private notice = '';
+  /** What clicking each clickable text does, as last drawn. */
+  private clicks: ((at: number) => Outcome | void)[] = [];
+  /** The part of the list in view. There is never more than one list. */
+  private listTop = 0;
+  private listVisible = 1;
 
   private list?: VideoMeta;
   private isLoading = false;
@@ -411,14 +432,25 @@ export class SettingsForm {
   // ---- Keys ----------------------------------------------------------------
 
   /** Handle a key; answers when the user is done with the screen. */
-  key(key: Key): 'start' | 'quit' | undefined {
-    this.notice = '';
+  key(key: Key): Outcome {
+    const isWheel = key.name === 'wheelup' || key.name === 'wheeldown';
     if (this.showCommand) {
-      this.showCommand = false;
+      if (!isWheel) this.showCommand = false;
       return undefined;
+    }
+    this.notice = '';
+
+    if (key.name === 'click') {
+      const act = key.zone === undefined ? undefined : this.clicks[key.zone];
+      return act?.(key.at ?? 0) ?? undefined;
     }
 
     const rows = this.rows();
+    if (isWheel) {
+      this.scroll(rows, key.name === 'wheelup' ? -WHEEL_STEP : WHEEL_STEP);
+      return undefined;
+    }
+
     const at = Math.max(0, rows.findIndex((r) => r.id === this.focus));
     const row = rows[at]!;
     const go = (step: number) => {
@@ -507,10 +539,38 @@ export class SettingsForm {
     return undefined;
   }
 
+  /** Make text clickable. */
+  private onClick(text: string, act: (at: number) => Outcome | void, plain = false): string {
+    // Texts with the same action, such as a quality and its size, go together.
+    if (this.clicks.at(-1) !== act) this.clicks.push(act);
+    return clickable(text, this.clicks.length - 1, plain);
+  }
+
+  /** Go to a row by clicking it, which also ends any typing. */
+  private goTo(id: string): void {
+    this.focus = id;
+    this.before = undefined;
+  }
+
+  private scroll(rows: Row[], step: number): void {
+    const list = rows.find((row) => row.kind === 'list');
+    if (!list) return;
+    this.goTo(list.id);
+    this.listTop = clamp(this.listTop + step, list.items.length - this.listVisible + 1);
+    this.cursor[list.id] = Math.max(
+      this.listTop,
+      Math.min(this.listTop + this.listVisible - 1, this.cursor[list.id]),
+    );
+  }
+
   private choose(row: Row & { kind: 'choice' }, step: number): void {
     const now = row.options.findIndex((o) => o.value === this.value(row.id, row.options));
-    this.values[row.id] = row.options[clamp(now + step, row.options.length)]!.value;
-    if (row.id === 'playlist' && this.scope() === 'choose') void this.load();
+    this.set(row.id, row.options[clamp(now + step, row.options.length)]!.value);
+  }
+
+  private set(id: ChoiceId, value: string): void {
+    this.values[id] = value;
+    if (id === 'playlist' && this.scope() === 'choose') void this.load();
   }
 
   /** Why the download can't start yet, if it can't. */
@@ -667,6 +727,7 @@ export class SettingsForm {
 
   view(size: Size): string[] {
     const t = this.theme;
+    this.clicks = [];
     const { columns } = size;
     const rule = t.dim('─'.repeat(columns));
     const { title, details } = this.title();
@@ -706,7 +767,13 @@ export class SettingsForm {
     // A list in a small window needs the space more than the program's name does.
     if (lists && !gaps) top = top.slice(2);
     const spare = size.rows - count(0, gaps);
-    const listHeight = Math.max(3, Math.min(15, Math.floor(spare / Math.max(1, lists))));
+    const listHeight = Math.max(3, Math.min(15, spare));
+    const list = rows.find((row) => row.kind === 'list');
+    if (list) {
+      const { start, visible } = this.listWindow(list, listHeight);
+      this.listTop = start;
+      this.listVisible = visible;
+    }
 
     const body: string[] = [''];
     let focusLine = 0;
@@ -738,11 +805,19 @@ export class SettingsForm {
 
     if (row.kind === 'text') {
       const input = this.text[row.id];
-      const shown =
-        focused && this.before !== undefined
-          ? ` ${input.view(width - 2, t)}`
-          : (focused ? t.active : (text: string) => text)(` ${truncate(input.value, width - 2)} `);
-      return [label + shown];
+      const typing = focused && this.before !== undefined;
+      const shown = typing
+        ? ` ${input.view(width - 2, t)}`
+        : (focused ? t.active : (text: string) => text)(` ${truncate(input.value, width - 2)} `);
+      return [
+        label +
+          this.onClick(shown, (at) => {
+            const before = typing ? this.before : input.value;
+            this.goTo(row.id);
+            this.before = before;
+            input.moveTo((typing ? input.start : 0) + at - 1);
+          }, typing), // a highlight would hide the text cursor
+      ];
     }
 
     const chosen = row.kind === 'choice' ? this.value(row.id, row.options) : undefined;
@@ -769,18 +844,37 @@ export class SettingsForm {
       if (!line || line.width + 1 + cellWidth > width) {
         lines.push((line = { cells: '', notes: '', width: -1 }));
       }
+      const act = () => {
+        this.goTo(row.id);
+        if (row.kind === 'choice') {
+          this.set(row.id, option.value);
+        } else {
+          this.cursor.extras = i;
+          toggle(this.ticked.extras, option.value);
+        }
+      };
       const space = line.width < 0 ? '' : ' ';
-      line.cells += space + cell;
-      line.notes += space + centre(note, cellWidth);
+      line.cells += space + this.onClick(cell, act);
+      const below = centre(note, cellWidth);
+      line.notes += space + (note ? this.onClick(below, act) : below);
       line.width += 1 + cellWidth;
     });
 
     return lines.flatMap((line, i) => [
       (i === 0 ? label : indent) + line.cells,
-      ...(line.notes.trim() ? [indent + t.dim(`${line.notes}${unit ? ` ${unit}` : ''}`)] : []),
+      ...(textWidth(line.notes.trim()) > 0 ? [indent + t.dim(`${line.notes}${unit ? ` ${unit}` : ''}`)] : []),
     ]).map((line) => line.trimEnd()).concat(
       row.id === 'playlist' && this.isLoading ? [indent + t.dim(' Opening the playlist…')] : [],
     );
+  }
+
+  /** Which items of a list are shown: as before, unless the cursor left them. */
+  private listWindow(row: Row & { kind: 'list' }, height: number) {
+    // One line is for the count below the list.
+    const visible = Math.max(1, Math.min(row.items.length, height - 1));
+    const cursor = this.cursor[row.id];
+    const start = Math.min(cursor, Math.max(this.listTop, cursor - visible + 1));
+    return { visible, start: clamp(start, row.items.length - visible + 1) };
   }
 
   private drawList(
@@ -793,9 +887,7 @@ export class SettingsForm {
     const t = this.theme;
     const cursor = this.cursor[row.id];
     const ticked = this.ticked[row.id];
-    // One line is for the count below the list.
-    const visible = Math.max(1, Math.min(row.items.length, height - 1));
-    const start = clamp(cursor - Math.floor(visible / 2), row.items.length - visible + 1);
+    const { start, visible } = this.listWindow(row, height);
     const lines = row.items.slice(start, start + visible).map((item, i) => {
       const on = ticked.has(item.value);
       const inner = width - 4;
@@ -805,7 +897,12 @@ export class SettingsForm {
         inner - 1,
       )} `;
       const style = focused && start + i === cursor ? t.active : on ? t.bold : undefined;
-      return `${indent} ${on ? t.accent('■') : t.dim('□')} ${style ? style(text) : text}`;
+      const drawn = `${on ? t.accent('■') : t.dim('□')} ${style ? style(text) : text}`;
+      return `${indent} ${this.onClick(drawn, () => {
+        this.goTo(row.id);
+        this.cursor[row.id] = start + i;
+        toggle(ticked, item.value);
+      })}`;
     });
     const range =
       visible < row.items.length ? `${start + 1}-${start + visible} of ${row.items.length}` : '';
@@ -818,7 +915,9 @@ export class SettingsForm {
     const row = this.rows().find((r) => r.id === this.focus);
     const typing = this.before !== undefined;
     const label = typing ? 'Done typing' : this.action();
-    const button = t.active(` enter  ${truncate(label, columns - 9)} `);
+    const button = this.onClick(t.active(` enter  ${truncate(label, columns - 9)} `), () =>
+      this.key({ name: 'enter' }),
+    );
 
     const keys: [string, string][] = typing
       ? [['esc', 'undo']]
@@ -841,7 +940,10 @@ export class SettingsForm {
           ];
     // In a narrow window, keep the first hints and the way out.
     while (keys.length > 2 && textWidth(hints(keys, t)) > columns) keys.splice(-2, 1);
-    const right = hints(keys, t);
+    const right = hints(keys, t, (text, key) => {
+      const press = HINT_KEYS[key];
+      return press ? this.onClick(text, () => this.key(press)) : text;
+    });
     return textWidth(button) + textWidth(right) + 2 > columns
       ? [button, right]
       : [spread(button, right, columns)];

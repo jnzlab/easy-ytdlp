@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createKeyReader, createTheme, TextInput } from '../src/terminal.js';
+import {
+  clickable,
+  createKeyReader,
+  createTheme,
+  readZones,
+  TextInput,
+} from '../src/terminal.js';
 
 describe('createKeyReader', () => {
   it('names keys and passes typed text through', () => {
@@ -18,6 +24,60 @@ describe('createKeyReader', () => {
       { name: 'paste', text: 'https://a.b\nhttps://c.d' },
       { name: 'enter' },
     ]);
+  });
+});
+
+describe('mouse reports', () => {
+  it('are read as clicks, wheel turns and movement', () => {
+    expect(createKeyReader()('\x1b[<0;12;5M\x1b[<0;12;5m\x1b[<65;1;1M\x1b[<35;3;2M')).toEqual([
+      { name: 'click', x: 11, y: 4 },
+      { name: 'wheeldown', x: 0, y: 0 },
+      { name: 'move', x: 2, y: 1 },
+    ]);
+  });
+
+  it('ignores the other buttons and dragging', () => {
+    expect(createKeyReader()('\x1b[<2;1;1M\x1b[<1;1;1M\x1b[<32;1;1M')).toEqual([]);
+  });
+
+  it('survive being cut anywhere, without a stray Escape', () => {
+    const report = '\x1b[<35;10;5M\x1b[<0;12;5M';
+    for (let at = report.indexOf('M') + 1; at <= report.length; at++) {
+      const read = createKeyReader();
+      const names = [...read(report.slice(0, at)), ...read(report.slice(at))].map((k) => k.name);
+      expect(names).toEqual(['move', 'click']);
+    }
+  });
+});
+
+describe('readZones', () => {
+  it('finds clickable text by its place on the screen', () => {
+    const { lines, zones } = readZones(['', `長い ${clickable('\x1b[1mab\x1b[0m', 0)} ${clickable('c', 7)}`]);
+    expect(lines).toEqual(['', '長い \x1b[1mab\x1b[0m c']);
+    expect(zones).toEqual([
+      { id: 0, line: 1, from: 5, to: 7 },
+      { id: 7, line: 1, from: 8, to: 9 },
+    ]);
+  });
+
+  it('highlights what the mouse is on, with everything that belongs to it', () => {
+    const theme = createTheme(8);
+    const at = (column: number, drawing: string[]) =>
+      readZones(drawing, { line: 0, column }, theme).lines;
+    const drawing = [`${clickable(theme.bold('ab'), 0)} ${clickable('c', 1)}`, clickable('size', 0)];
+
+    expect(at(1, drawing)).toEqual([`${theme.hover('ab')} c`, theme.hover('size')]);
+    expect(at(2, drawing)).toEqual([`${theme.bold('ab')} c`, 'size']);
+    expect(at(0, [clickable('typing', 0, true)])).toEqual(['typing']);
+  });
+
+  it('keeps what is selected apart from the rest under the mouse', () => {
+    for (const depth of [4, 8]) {
+      const theme = createTheme(depth);
+      const looks = [theme.active('a'), theme.hover('a'), theme.hover(theme.active('a'))];
+      expect(new Set(looks).size).toBe(3);
+      expect(theme.hover(theme.chosen('a'))).toBe(theme.hover('a'));
+    }
   });
 });
 
