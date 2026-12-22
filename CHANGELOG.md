@@ -20,6 +20,8 @@
   is replaced only once the new one has downloaded.
 - The exit code is non-zero when any download fails. If at least one URL had
   succeeded, it used to be `0`.
+- `--playlist-range 2:5` works on its own instead of being ignored without
+  `--playlist range`. Combining it with another `--playlist` value is an error.
 
 ## 1.2.2 - 2026-12-04
 

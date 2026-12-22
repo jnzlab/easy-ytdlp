@@ -301,7 +301,7 @@ program
     'Only use manual subtitles; never fall back to auto-generated captions',
   )
   .option('--playlist <mode>', 'Playlist mode: auto, single, all, range')
-  .option('--playlist-range <range>', 'Playlist range for --playlist range, for example 2:5')
+  .option('--playlist-range <range>', 'Playlist items to download, for example 2:5')
   .option('--embed-thumbnail', 'Embed thumbnail as cover art')
   .option('--embed-metadata', 'Embed metadata')
   .option('--sponsorblock', 'Remove SponsorBlock default segments')

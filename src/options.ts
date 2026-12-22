@@ -53,8 +53,13 @@ function parsePlaylist(options: CliOptions): PlaylistMode {
     options.playlist,
     ['auto', 'single', 'all', 'range'] as const,
     'playlist',
-    'auto',
+    options.playlistRange != null ? 'range' : 'auto',
   );
+  if (options.playlistRange != null && kind !== 'range') {
+    throw new OptionError(
+      `--playlist-range cannot be combined with --playlist ${kind}.`,
+    );
+  }
   if (kind !== 'range') return { kind };
 
   if (!options.playlistRange) {
