@@ -6,6 +6,11 @@ import { isJsRuntimeError } from './deno.js';
 
 export interface DownloadResult {
   filepaths: string[];
+  /**
+   * Set when yt-dlp failed after saving some files, e.g. a playlist with one
+   * removed video: yt-dlp downloads the rest and still exits non-zero.
+   */
+  error?: string;
 }
 
 export type ProgressPayload = {
@@ -395,6 +400,12 @@ export async function runDownload(
   const execFlags = [...youtubeCompatFlags(), ...progressFlags(), ...flags];
 
   return new Promise((resolve, reject) => {
+    const fail = (raw: string) => {
+      const message = humanizeError(raw);
+      if (filepaths.length > 0) resolve({ filepaths, error: message });
+      else reject(new Error(message));
+    };
+
     const emitter = ytDlp.exec(execFlags) as ReturnType<
       YTDlpWrapInstance['exec']
     > & {
@@ -473,7 +484,7 @@ export async function runDownload(
         console.error();
       }
       const combined = [err.message, lastError].filter(Boolean).join('\n');
-      reject(new Error(humanizeError(combined)));
+      fail(combined);
     });
 
     emitter.on('close', (code) => {
@@ -489,9 +500,7 @@ export async function runDownload(
         console.error();
       }
       if (code !== 0 && code !== null) {
-        reject(
-          new Error(humanizeError(lastError || `yt-dlp exited with code ${code}`)),
-        );
+        fail(lastError || `yt-dlp exited with code ${code}`);
         return;
       }
       resolve({ filepaths });

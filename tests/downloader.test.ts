@@ -1,85 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
 import {
   fetchMetadata,
   isPlaylistOnlyUrl,
   runDownload,
 } from '../src/downloader.js';
-import type { YTDlpWrapInstance } from '../src/yt-dlp-wrap.js';
-
-type Scenario = {
-  exit: 'close' | 'error';
-  code?: number;
-  stderr?: string;
-  stdout?: string;
-  /** What getVideoInfo should resolve with on success. */
-  meta?: unknown;
-  /** Error message for exit: 'error' scenarios. */
-  errorMessage?: string;
-};
-
-/**
- * Fake YTDlpWrapInstance that replays a script of scenarios, one per
- * exec()/getVideoInfo() call, and records every args array.
- */
-function makeFakeYtDlp(scenarios: Scenario[]): {
-  ytDlp: YTDlpWrapInstance;
-  calls: string[][];
-} {
-  const calls: string[][] = [];
-  let i = 0;
-
-  const next = (): Scenario => scenarios[Math.min(i, scenarios.length - 1)]!;
-
-  const ytDlp = {
-    exec(args: string[]) {
-      calls.push(args);
-      const scenario = next();
-      i += 1;
-
-      const emitter = new EventEmitter() as EventEmitter & {
-        ytDlpProcess?: { stdout: PassThrough; stderr: PassThrough };
-      };
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      emitter.ytDlpProcess = { stdout, stderr };
-
-      queueMicrotask(() => {
-        // Real yt-dlp always newline-terminates its output lines.
-        if (scenario.stdout) stdout.write(`${scenario.stdout}\n`);
-        if (scenario.stderr) stderr.write(scenario.stderr);
-
-        if (scenario.exit === 'error') {
-          stderr.end();
-          stdout.end();
-          emitter.emit('error', new Error(scenario.errorMessage ?? 'boom'));
-        } else {
-          stderr.end();
-          // Emit 'close' only after stdout has fully flushed, like the
-          // real child-process 'close' event fires after streams end.
-          stdout.once('end', () => emitter.emit('close', scenario.code ?? 0));
-          stdout.end();
-        }
-      });
-
-      return emitter;
-    },
-
-    getVideoInfo(args: string[]) {
-      calls.push(args);
-      const scenario = next();
-      i += 1;
-
-      if (scenario.exit === 'error') {
-        return Promise.reject(new Error(scenario.errorMessage ?? 'boom'));
-      }
-      return Promise.resolve(scenario.meta ?? { id: 'x', title: 'T' });
-    },
-  };
-
-  return { ytDlp: ytDlp as unknown as YTDlpWrapInstance, calls };
-}
+import { makeFakeYtDlp } from './fake-yt-dlp.js';
 
 describe('runDownload', () => {
   it('collects filepaths from stdout and resolves on close', async () => {
@@ -119,6 +44,24 @@ describe('runDownload', () => {
     await expect(
       runDownload(ytDlp, ['https://example.com/v']),
     ).rejects.toThrow(/not supported/);
+  });
+});
+
+describe('runDownload with a partly failed playlist', () => {
+  it('keeps the files that were saved and reports the error', async () => {
+    // yt-dlp skips a dead playlist entry, saves the rest, and exits 1.
+    const { ytDlp } = makeFakeYtDlp([
+      {
+        exit: 'error',
+        stdout: '/out/one.mp4\n/out/three.mp4',
+        errorMessage: 'Error code: 1\n\nStderr:\nERROR: [youtube] x: Video unavailable',
+      },
+    ]);
+
+    const result = await runDownload(ytDlp, ['https://example.com/list']);
+
+    expect(result.filepaths).toEqual(['/out/one.mp4', '/out/three.mp4']);
+    expect(result.error).toMatch(/unavailable/);
   });
 });
 

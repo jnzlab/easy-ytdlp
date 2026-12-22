@@ -1,0 +1,76 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import type { YTDlpWrapInstance } from '../src/yt-dlp-wrap.js';
+
+export type Scenario = {
+  exit: 'close' | 'error';
+  code?: number;
+  stderr?: string;
+  stdout?: string;
+  /** What getVideoInfo should resolve with on success. */
+  meta?: unknown;
+  /** Error message for exit: 'error' scenarios. */
+  errorMessage?: string;
+};
+
+/**
+ * Fake YTDlpWrapInstance that replays a script of scenarios, one per
+ * exec()/getVideoInfo() call, and records every args array.
+ */
+export function makeFakeYtDlp(scenarios: Scenario[]): {
+  ytDlp: YTDlpWrapInstance;
+  calls: string[][];
+} {
+  const calls: string[][] = [];
+  let i = 0;
+
+  const next = (): Scenario => scenarios[Math.min(i, scenarios.length - 1)]!;
+
+  const ytDlp = {
+    exec(args: string[]) {
+      calls.push(args);
+      const scenario = next();
+      i += 1;
+
+      const emitter = new EventEmitter() as EventEmitter & {
+        ytDlpProcess?: { stdout: PassThrough; stderr: PassThrough };
+      };
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      emitter.ytDlpProcess = { stdout, stderr };
+
+      queueMicrotask(() => {
+        // Real yt-dlp always newline-terminates its output lines.
+        if (scenario.stdout) stdout.write(`${scenario.stdout}\n`);
+        if (scenario.stderr) stderr.write(scenario.stderr);
+
+        // Finish only after stdout has fully flushed, like the real
+        // child-process 'close' event fires after streams end.
+        stderr.end();
+        stdout.once('end', () => {
+          if (scenario.exit === 'error') {
+            emitter.emit('error', new Error(scenario.errorMessage ?? 'boom'));
+          } else {
+            emitter.emit('close', scenario.code ?? 0);
+          }
+        });
+        stdout.end();
+      });
+
+      return emitter;
+    },
+
+    getVideoInfo(args: string[]) {
+      calls.push(args);
+      const scenario = next();
+      i += 1;
+
+      if (scenario.exit === 'error') {
+        return Promise.reject(new Error(scenario.errorMessage ?? 'boom'));
+      }
+      return Promise.resolve(scenario.meta ?? { id: 'x', title: 'T' });
+    },
+  };
+
+  return { ytDlp: ytDlp as unknown as YTDlpWrapInstance, calls };
+}

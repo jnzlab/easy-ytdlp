@@ -30,6 +30,7 @@ async function runDownloads(
     try {
       const result = await runDownload(ytDlp, flags, { label });
       filepaths.push(...result.filepaths);
+      if (result.error) failures.push({ url, message: result.error });
     } catch (err) {
       failures.push({
         url,
@@ -61,7 +62,8 @@ export async function downloadAndReport(
   answers: Answers,
   options: { canPrompt?: boolean } = {},
 ): Promise<boolean> {
-  const allPaths: string[] = [];
+  // A retry can report a file the first attempt already saved.
+  const allPaths = new Set<string>();
   let pending = answers.urls;
 
   for (let attempt = 0; ; attempt++) {
@@ -75,10 +77,10 @@ export async function downloadAndReport(
       ...answers,
       urls: pending,
     });
-    allPaths.push(...filepaths);
+    for (const path of filepaths) allPaths.add(path);
 
     if (failures.length === 0) {
-      reportSaved(allPaths, answers);
+      reportSaved([...allPaths], answers);
       p.outro('Finished');
       return true;
     }
@@ -103,10 +105,10 @@ export async function downloadAndReport(
       continue;
     }
 
-    if (allPaths.length > 0) {
-      // Some URLs did download — keep those results, but say what failed.
-      reportSaved(allPaths, answers);
-      p.log.warn(`${failures.length} download(s) failed.`);
+    if (allPaths.size > 0) {
+      // Something did download — keep those results, but say what failed.
+      reportSaved([...allPaths], answers);
+      p.log.warn('Some downloads failed — see the errors above.');
       p.outro('Finished with errors');
       return true;
     }

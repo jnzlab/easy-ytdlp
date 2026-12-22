@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A playlist with a removed or private video no longer ends in "Failed" with
+  nothing listed. The videos that were saved are reported, along with the error
+  for the one that was not.
+
 ## 1.2.2 - 2026-12-04
 
 1.2.1 was never published to npm; its fixes (below) ship in this release.
