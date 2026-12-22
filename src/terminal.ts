@@ -180,7 +180,7 @@ export function createTheme(colorDepth: number): Theme {
   const style =
     (codes: string): Style =>
     (text) =>
-      codes && text ? `\x1b[${codes}m${text}\x1b[0m` : text;
+      codes && text && colorDepth > 0 ? `\x1b[${codes}m${text}\x1b[0m` : text;
   const rich = colorDepth >= 8;
   const basic = colorDepth >= 4;
   const active = rich ? '48;5;111;38;5;16;1' : '7;1';
@@ -202,7 +202,10 @@ export function createTheme(colorDepth: number): Theme {
   };
 }
 
-export const theme = createTheme(process.stdout.getColorDepth?.() ?? 1);
+/** Plain text when the output goes to a file or another program. */
+export const theme = createTheme(
+  process.stdout.isTTY ? process.stdout.getColorDepth() : 0,
+);
 
 export interface Size {
   columns: number;

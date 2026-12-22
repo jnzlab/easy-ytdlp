@@ -14,6 +14,9 @@
   playlist are finished or still to come.
 - Command-line options fill in the settings screen instead of skipping
   questions, so they can still be changed.
+- File names include what was picked, such as `Title [1080p].mp4` or
+  `Title [mp3].mp3`. Files saved by earlier versions keep their names, so
+  downloading those again makes a second file.
 - Without a terminal, for example in a script, easy-ytdlp now stops and asks for
   `--yes` instead of trying to ask questions.
 
@@ -31,6 +34,11 @@
 
 ### Fixed
 
+- Downloading a video again in another quality did nothing and reported the old
+  file as done. Each quality is now a file of its own, and a file that was
+  already there is reported as such.
+- Downloading the sound of a video that was in the same folder could delete the
+  video.
 - `--output` with a relative folder now lists the files that were saved.
 - A link to a removed or private video says so right away, instead of showing a
   made-up title and failing at the download.

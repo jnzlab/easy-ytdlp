@@ -59,7 +59,8 @@ async function resolveSubtitles(
 
 /** Download links one after another, showing progress when there is a terminal. */
 class Downloads {
-  readonly paths = new Set<string>();
+  /** Saved files, and whether each was there before. */
+  readonly paths = new Map<string, boolean>();
   readonly notes = new Set<string>();
 
   constructor(
@@ -103,9 +104,15 @@ class Downloads {
       process.once('SIGTERM', onTerminate);
     }
 
+    // yt-dlp says nothing when it finds a finished file and skips the download.
+    let isSkipped = false;
     const onEvent = (event: DownloadEvent) => {
       progress.handle(event);
-      if (event.type === 'saved') this.paths.add(event.path);
+      if (event.type === 'video') isSkipped = true;
+      if (event.type === 'progress' || event.type === 'stream-done') isSkipped = false;
+      if (event.type === 'saved' && !this.paths.has(event.path)) {
+        this.paths.set(event.path, isSkipped);
+      }
       if (event.type === 'video' && !screen) console.log(`Downloading ${event.title ?? ''}`);
     };
 
@@ -138,7 +145,10 @@ class Downloads {
 
   /** List what was saved. */
   report(): void {
-    for (const path of this.paths) console.log(`${theme.accent('✓')} ${path}`);
+    for (const [path, isOld] of this.paths) {
+      const note = isOld ? `  ${theme.dim('already there, not downloaded again')}` : '';
+      console.log(`${theme.accent('✓')} ${path}${note}`);
+    }
     for (const note of this.notes) console.log(theme.dim(note));
   }
 }
@@ -177,7 +187,8 @@ export async function downloadAndReport(
   }
 
   downloads.report();
-  const saved = downloads.paths.size;
+  const old = [...downloads.paths.values()].filter(Boolean).length;
+  const saved = downloads.paths.size - old;
   const folder = shortPath(answers.outputDir);
   if (failures.length > 0) {
     console.error(
@@ -185,6 +196,10 @@ export async function downloadAndReport(
     );
     return false;
   }
-  if (saved !== 1) console.log(saved ? `Saved ${saved} files to ${folder}` : `Saved to ${folder}`);
+  if (downloads.paths.size === 0) console.log(`Saved to ${folder}`);
+  if (downloads.paths.size > 1) {
+    const files = saved === 1 ? '1 file' : `${saved} files`;
+    console.log(`Saved ${files} to ${folder}${old ? `, ${old} already there` : ''}`);
+  }
   return true;
 }

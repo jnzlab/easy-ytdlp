@@ -42,6 +42,8 @@ export type FilenamePreset = 'title' | 'title-channel' | 'title-date';
 /** Collected answers from the interactive question flow. */
 export interface Answers {
   urls: string[];
+  /** Those known to be taller than wide, whose resolution is their width. */
+  uprightUrls?: string[];
   mode: MediaMode;
   videoQuality?: VideoQuality;
   container?: ContainerPref;

@@ -108,7 +108,7 @@ Guided choices for:
 - The resolutions a video really has, each with its download size; quality caps (`-S res:…`) for playlists
 - Containers, audio formats, subtitle languages / embed vs file
 - Playlist: this video, the whole playlist, videos you tick off a list, or a range
-- Output folder + plain-English filename templates
+- Output folder + plain-English filename templates. Names include the quality, such as `Title [1080p].mp4` or `Title [mp3].mp3`, so several versions of a video can sit side by side
 - Embed thumbnail / metadata, SponsorBlock remove
 
 ## Out of scope (v1)

@@ -17,6 +17,8 @@ interface Item {
   speed?: number;
   /** What happens after downloading, e.g. "Joining picture and sound…". */
   step?: string;
+  /** The file was there before, so nothing was downloaded. */
+  isOld?: boolean;
 }
 
 /** Keeps track of a run of downloads, and draws it. */
@@ -92,6 +94,7 @@ export class DownloadProgress {
         break;
       case 'saved':
         item.status = 'done';
+        item.isOld = item.finished + item.downloaded === 0;
         break;
     }
   }
@@ -178,7 +181,8 @@ export class DownloadProgress {
   private drawItem(item: Item, columns: number): string {
     const t = this.theme;
     const state = item.status === 'waiting' ? 'waiting' : item.status === 'failed' ? 'failed' : '';
-    const right = state || (item.bytes ? formatSize(item.bytes) : 'done');
+    const right =
+      state || (item.isOld ? 'already there' : item.bytes ? formatSize(item.bytes) : 'done');
     const title = truncate(item.title, columns - right.length - 4);
     if (item.status === 'waiting') return t.dim(spread(`  ${title}`, right, columns));
     const mark = item.status === 'failed' ? t.bad('✗') : t.accent('✓');

@@ -71,6 +71,11 @@ describe('readZones', () => {
     expect(at(0, [clickable('typing', 0, true)])).toEqual(['typing']);
   });
 
+  it('has no codes at all without a terminal', () => {
+    const { bold, dim, bad, active } = createTheme(0);
+    expect([bold, dim, bad, active].map((style) => style('a')).join('')).toBe('aaaa');
+  });
+
   it('keeps what is selected apart from the rest under the mouse', () => {
     for (const depth of [4, 8]) {
       const theme = createTheme(depth);

@@ -59,6 +59,11 @@ const hasVideo = (f: VideoFormat) =>
  */
 const resolutionOf = (f: VideoFormat) => Math.min(f.height!, f.width ?? f.height!);
 
+/** Whether a video is taller than wide. */
+export function isUpright(meta: VideoMeta): boolean {
+  return (meta.formats ?? []).some((f) => hasVideo(f) && (f.width ?? 0) > 0 && f.height! > f.width!);
+}
+
 /** Unique resolutions from formats that have video, highest first. */
 export function availableResolutions(meta: VideoMeta): number[] {
   const resolutions = (meta.formats ?? []).filter(hasVideo).map(resolutionOf);

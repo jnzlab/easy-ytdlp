@@ -7,10 +7,39 @@ import type {
 } from './types.js';
 
 const FILENAME_TEMPLATES: Record<FilenamePreset, string> = {
-  title: '%(title)s.%(ext)s',
-  'title-channel': '%(title)s [%(uploader)s].%(ext)s',
-  'title-date': '%(upload_date)s - %(title)s.%(ext)s',
+  title: '%(title)s',
+  'title-channel': '%(title)s [%(uploader)s]',
+  'title-date': '%(upload_date)s - %(title)s',
 };
+
+/**
+ * What sets this download apart from others of the same video, for its name.
+ *
+ * yt-dlp skips a download when the file is already there, so without this a
+ * better quality would never replace or join a lower one. Worse, it takes any
+ * file with the name of its intermediate one for its own: getting the sound of
+ * a video saved as "Title.webm" converted that file and then deleted it.
+ */
+function variant(answers: Answers): string {
+  // Upright videos are named by their width, as sites do: 1080 x 1920 is 1080p.
+  const isUpright = answers.urls.every((url) => answers.uprightUrls?.includes(url));
+  const side = isUpright ? 'width' : 'height';
+  switch (answers.mode) {
+    // The quality it really has, or nothing when the site doesn't say.
+    case 'video':
+      return `%(${side}& [{}p]|)s`;
+    case 'video-only':
+      return `%(${side}& [{}p no sound]| [no sound])s`;
+    case 'audio': {
+      const format = answers.audioFormat ?? 'best';
+      if (format === 'best') return ' [audio]';
+      const isLossy = format !== 'flac' && format !== 'wav';
+      return ` [${format}${isLossy && answers.audioQuality === 'good' ? ' small' : ''}]`;
+    }
+    default:
+      return '';
+  }
+}
 
 function audioQualityValue(q: AudioQuality | undefined): string {
   return q === 'good' ? '5' : '0';
@@ -160,7 +189,7 @@ export function buildFlags(answers: Answers): string[] {
 
   // Output path + filename template
   flags.push('-P', answers.outputDir);
-  flags.push('-o', FILENAME_TEMPLATES[answers.filenamePreset]);
+  flags.push('-o', `${FILENAME_TEMPLATES[answers.filenamePreset]}${variant(answers)}.%(ext)s`);
 
   // Extras
   if (answers.embedThumbnail && answers.mode !== 'thumbnail-only') {
@@ -211,5 +240,3 @@ export function formatCommand(flags: string[]): string {
 function looksLikeUrl(s: string): boolean {
   return /^https?:\/\//i.test(s) || s.startsWith('"http');
 }
-
-export { FILENAME_TEMPLATES };

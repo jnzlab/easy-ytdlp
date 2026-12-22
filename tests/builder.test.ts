@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildFlags, formatCommand, FILENAME_TEMPLATES } from '../src/builder.js';
+import { buildFlags, formatCommand } from '../src/builder.js';
 import type { Answers } from '../src/types.js';
 
 function base(overrides: Partial<Answers> = {}): Answers {
@@ -29,7 +29,7 @@ describe('buildFlags', () => {
     expect(flags).toContain('-P');
     expect(flags).toContain('/home/user/Downloads');
     expect(flags).toContain('-o');
-    expect(flags).toContain(FILENAME_TEMPLATES.title);
+    expect(flags).toContain('%(title)s%(height& [{}p]|)s.%(ext)s');
     expect(flags).toContain('--print');
     expect(flags).toContain('after_move:filepath');
     expect(flags).toContain('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
@@ -286,12 +286,42 @@ describe('buildFlags', () => {
     expect(flags).not.toContain('--playlist-items');
   });
 
-  it('maps filename presets', () => {
-    const channel = buildFlags(base({ filenamePreset: 'title-channel' }));
-    expect(channel).toContain(FILENAME_TEMPLATES['title-channel']);
+  const nameOf = (overrides: Partial<Answers>) => {
+    const flags = buildFlags(base(overrides));
+    return flags[flags.indexOf('-o') + 1]!;
+  };
 
-    const dated = buildFlags(base({ filenamePreset: 'title-date' }));
-    expect(dated).toContain(FILENAME_TEMPLATES['title-date']);
+  it('maps filename presets', () => {
+    const mode = 'thumbnail-only';
+    expect(nameOf({ mode })).toBe('%(title)s.%(ext)s');
+    expect(nameOf({ mode, filenamePreset: 'title-channel' })).toBe('%(title)s [%(uploader)s].%(ext)s');
+    expect(nameOf({ mode, filenamePreset: 'title-date' })).toBe(
+      '%(upload_date)s - %(title)s.%(ext)s',
+    );
+  });
+
+  it('names every kind of download of one video differently', () => {
+    const names = [
+      nameOf({ mode: 'video' }),
+      nameOf({ mode: 'video-only' }),
+      ...(['best', 'mp3', 'm4a', 'opus', 'flac', 'wav'] as const).map((audioFormat) =>
+        nameOf({ mode: 'audio', audioFormat }),
+      ),
+      nameOf({ mode: 'audio', audioFormat: 'mp3', audioQuality: 'good' }),
+    ];
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toContain('%(title)s [mp3].%(ext)s');
+    expect(names).toContain('%(title)s [mp3 small].%(ext)s');
+    // The quality setting does nothing for these
+    expect(nameOf({ mode: 'audio', audioFormat: 'flac', audioQuality: 'good' })).toBe(
+      '%(title)s [flac].%(ext)s',
+    );
+  });
+
+  it('names an upright video by its width', () => {
+    const urls = ['https://youtu.be/short'];
+    expect(nameOf({ urls, uprightUrls: urls })).toContain('%(width& [{}p]|)s');
+    expect(nameOf({ urls, uprightUrls: [] })).toContain('%(height& [{}p]|)s');
   });
 
   it('maps extras', () => {

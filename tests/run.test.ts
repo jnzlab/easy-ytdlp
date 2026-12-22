@@ -95,6 +95,29 @@ describe('downloadAndReport', () => {
   });
 });
 
+describe('a file that is there already', () => {
+  const VIDEO = 'easy-ytdlp:video {"title": "One"}';
+  const DATA = 'easy-ytdlp:progress {"status": "finished", "total_bytes": 9}';
+
+  it('is not passed off as a new download', async () => {
+    const { ytDlp } = makeFakeYtDlp([{ exit: 'close', stdout: `${VIDEO}\n/out/one.mp4` }]);
+    expect(await downloadAndReport(ytDlp, answers(['https://example.com/v']))).toBe(true);
+    expect(output()).toMatch(/one\.mp4 .*already there, not downloaded again/);
+  });
+
+  it('is counted apart from the new ones', async () => {
+    const { ytDlp } = makeFakeYtDlp([
+      // Subtitles are fetched before yt-dlp looks for the video's file
+      { exit: 'close', stdout: `${DATA}\n${VIDEO}\n/out/one.mp4` },
+      { exit: 'close', stdout: `${VIDEO}\n${DATA}\n/out/two.mp4` },
+    ]);
+    await downloadAndReport(ytDlp, answers(['https://example.com/1', 'https://example.com/2']));
+    expect(output()).toMatch(/one\.mp4 .*already there/);
+    expect(output()).not.toMatch(/two\.mp4 .*already there/);
+    expect(output()).toMatch(/Saved 1 file to .*, 1 already there/);
+  });
+});
+
 describe('subtitles without a named language', () => {
   const withSubs = (): Answers => ({
     ...answers(['https://example.com/v']),

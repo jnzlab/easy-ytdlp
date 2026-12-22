@@ -56,7 +56,8 @@ describe('DownloadProgress', () => {
   it('shows several links with what is done and what is next', () => {
     const { progress, send, text } = run(['a', 'b', 'c', 'd'], 'A playlist');
     progress.start(0);
-    send({ type: 'video', bytes: 5 * MB }, { type: 'saved', path: '/x' });
+    send({ type: 'video', bytes: 5 * MB }, { type: 'stream-done' , bytes: 5 * MB });
+    send({ type: 'saved', path: '/x' });
     progress.end(true);
     progress.start(1);
     progress.end(false);
@@ -91,7 +92,7 @@ describe('DownloadProgress', () => {
     expect(text()).toContain('Getting the next video…');
     send({ type: 'video', title: 'Two', count: 3 });
     expect(text()).not.toContain('Getting the next video…');
-    expect(text()).toMatch(/✓ One +done/);
+    expect(text()).toMatch(/✓ One +already there/);
     expect(text()).toContain('▸ Two');
     expect(text()).toContain('and 1 more');
     expect(text()).toContain('1 of 3 done');

@@ -6,6 +6,7 @@ import {
   formatSize,
   fullPath,
   isPlaylistUrl,
+  isUpright,
   ORIGINAL_CAPTIONS,
   playlistEntries,
   playlistSize,
@@ -658,6 +659,7 @@ export class SettingsForm {
         // playlists anew on every request, so positions don't stay put.
         url === this.url && scope === 'choose' ? chosen.map((entry) => entry.url) : [url],
       ),
+      uprightUrls: this.input.urls.filter((_, i) => isUpright(this.input.metas[i] ?? {})),
       mode,
       videoQuality:
         quality === undefined || quality === 'best' ? quality : { height: Number(quality) },
