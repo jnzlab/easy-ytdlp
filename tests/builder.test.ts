@@ -53,9 +53,14 @@ describe('buildFlags', () => {
   });
 
   it('maps container preference', () => {
-    const flags = buildFlags(base({ container: 'mp4' }));
-    expect(flags).toContain('--merge-output-format');
-    expect(flags).toContain('mp4');
+    // Regression: without the remux, a download that needed no merging (such
+    // as video-only) kept its original container.
+    for (const mode of ['video', 'video-only'] as const) {
+      const flags = buildFlags(base({ mode, container: 'mp4' }));
+      expect(flags[flags.indexOf('--merge-output-format') + 1]).toBe('mp4');
+      expect(flags[flags.indexOf('--remux-video') + 1]).toBe('mp4');
+    }
+    expect(buildFlags(base({ container: 'best' }))).not.toContain('--remux-video');
   });
 
   it('maps video-only mode', () => {

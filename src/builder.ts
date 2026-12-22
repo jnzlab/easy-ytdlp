@@ -51,7 +51,9 @@ function subtitleLangs(subtitles: Answers['subtitles']): string {
 
 function containerFlags(container: ContainerPref | undefined): string[] {
   if (!container || container === 'best') return [];
-  return ['--merge-output-format', container];
+  // `--merge-output-format` only applies when two streams are merged; the
+  // remux covers single files (video-only, or a pre-merged format).
+  return ['--merge-output-format', container, '--remux-video', container];
 }
 
 /**

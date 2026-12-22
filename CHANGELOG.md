@@ -25,6 +25,8 @@
 - Asking for subtitles without naming a language no longer requests about 160
   machine-translated caption files from YouTube. It fetches every uploaded
   subtitle, or the original auto-captions when nothing was uploaded.
+- The container choice applies to video-only downloads and to videos that come
+  as a single file. It was ignored unless video and audio had to be merged.
 
 ## 1.2.2 - 2026-12-04
 
