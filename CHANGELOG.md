@@ -27,6 +27,7 @@
   subtitle, or the original auto-captions when nothing was uploaded.
 - The container choice applies to video-only downloads and to videos that come
   as a single file. It was ignored unless video and audio had to be merged.
+- The progress bar moves for fragmented (HLS/DASH) downloads.
 
 ## 1.2.2 - 2026-12-04
 

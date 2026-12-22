@@ -21,9 +21,16 @@ export type ProgressPayload = {
   eta?: string;
 };
 
-/** Live progress: `[download]  12.3% of 10.00MiB at 1.23MiB/s ETA 00:07` */
+/**
+ * Live progress: `[download]  12.3% of 10.00MiB at 1.23MiB/s ETA 00:07`.
+ * Fragmented (HLS/DASH) downloads estimate the size, which yt-dlp pads as
+ * `of ~  10.00MiB`, and the speed may be `Unknown B/s`.
+ */
 const LIVE_PROGRESS_RE =
-  /\[download\]\s+([\d.]+)%(?:\s+of\s+(\S+))?(?:\s+at\s+(\S+))?\s+ETA\s+(\S+)/i;
+  /\[download\]\s+([\d.]+)%(?:\s+of\s+~?\s*(\S+))?(?:\s+at\s+(Unknown B\/s|\S+))?\s+ETA\s+(\S+)/i;
+
+/** Printed once per finished stream: `[download] 100% of 10.00MiB in 00:05`. */
+const STREAM_DONE_RE = /^\[download\]\s+100(?:\.0)?%.*\sin\s/i;
 
 /** Post-processor labels we surface while ffmpeg/embeds run after 100%. */
 const POSTPROCESS_RE =
@@ -219,8 +226,8 @@ export function progressFlags(): string[] {
  * Run yt-dlp with the given flags, show a progress bar, and collect
  * after_move:filepath lines printed by yt-dlp.
  *
- * Note: yt-dlp-wrap's exec() only parses progress from stdout, but yt-dlp
- * writes progress to stderr — so we parse stderr ourselves.
+ * Note: we parse the output ourselves because yt-dlp-wrap's own progress
+ * events lack the speed and ETA of current yt-dlp versions.
  */
 export async function runDownload(
   ytDlp: YTDlpWrapInstance,
@@ -254,12 +261,18 @@ export async function runDownload(
 
   let barStarted = false;
   let lastPercent = 0;
-  let phase = options.label ? `Downloading ${options.label}` : 'Downloading';
+  let streamDone = false;
+
+  /** e.g. "Downloading 1 of 3 (2)" for the second stream of the first URL. */
+  const downloadPhase = () =>
+    ['Downloading', options.label, part > 1 ? `(${part})` : '']
+      .filter(Boolean)
+      .join(' ');
 
   const ensureBar = () => {
     if (!barStarted) {
       bar.start(100, 0, {
-        phase,
+        phase: downloadPhase(),
         dl_speed: 'starting…',
         dl_eta: '—',
       });
@@ -268,28 +281,26 @@ export async function runDownload(
   };
 
   const updateBar = (progress: ProgressPayload) => {
-    let percent = Math.min(100, Math.max(0, progress.percent));
+    const percent = Math.min(100, Math.max(0, progress.percent));
     if (!Number.isFinite(percent)) return;
 
-    // New stream/fragment after a finished one (e.g. video 100% → audio 0%)
-    if (percent + 5 < lastPercent) {
+    // New stream after a finished one (e.g. video 100% → audio 0%). A falling
+    // percentage alone doesn't mean that: fragmented downloads revise theirs.
+    if (streamDone) {
       part += 1;
-      phase = options.label
-        ? `Downloading ${options.label} (${part})`
-        : `Downloading (${part})`;
+      streamDone = false;
     }
     lastPercent = percent;
 
     ensureBar();
     bar.update(percent, {
-      phase,
+      phase: downloadPhase(),
       dl_speed: progress.currentSpeed ?? 'N/A',
       dl_eta: progress.eta && progress.eta !== 'Unknown' ? progress.eta : '—',
     });
   };
 
-  const setPhase = (label: string) => {
-    phase = label;
+  const setPhase = (phase: string) => {
     ensureBar();
     // Keep current percent; just refresh the label during post-processing
     bar.update(Math.min(99, Math.max(lastPercent, 1)), {
@@ -303,6 +314,11 @@ export async function runDownload(
     const trimmed = stripAnsi(raw).trim();
     if (!trimmed) return;
 
+    if (STREAM_DONE_RE.test(trimmed)) {
+      streamDone = true;
+      return;
+    }
+
     const progress = parseProgressLine(trimmed);
     if (progress) {
       updateBar(progress);
@@ -312,24 +328,6 @@ export async function runDownload(
     const post = parsePostprocessLine(trimmed);
     if (post) {
       setPhase(post);
-      return;
-    }
-
-    if (/^\[download\]\s+Destination:/i.test(trimmed)) {
-      // Next file starting — don't bump to 100%, wait for live % lines
-      if (lastPercent >= 99) {
-        part += 1;
-        lastPercent = 0;
-        phase = options.label
-          ? `Downloading ${options.label} (${part})`
-          : `Downloading (${part})`;
-        ensureBar();
-        bar.update(0, {
-          phase,
-          dl_speed: 'starting…',
-          dl_eta: '—',
-        });
-      }
     }
   };
 
@@ -345,33 +343,9 @@ export async function runDownload(
     const emitter = ytDlp.exec(execFlags) as ReturnType<
       YTDlpWrapInstance['exec']
     > & {
-      on(
-        event: 'progress',
-        listener: (progress: {
-          percent?: number;
-          currentSpeed?: string;
-          eta?: string;
-        }) => void,
-      ): unknown;
       on(event: 'error', listener: (err: Error) => void): unknown;
       on(event: 'close', listener: (code: number | null) => void): unknown;
     };
-
-    // yt-dlp-wrap may emit from stdout; only accept finite percents
-    emitter.on('progress', (progress) => {
-      if (
-        typeof progress.percent === 'number' &&
-        Number.isFinite(progress.percent) &&
-        // Ignore wrap's parse of completion lines (often lack a real ETA string)
-        progress.eta
-      ) {
-        updateBar({
-          percent: progress.percent,
-          currentSpeed: progress.currentSpeed,
-          eta: progress.eta,
-        });
-      }
-    });
 
     ensureBar();
 

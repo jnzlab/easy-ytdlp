@@ -149,6 +149,26 @@ describe('parseProgressLine', () => {
     });
   });
 
+  it('parses the padded size estimate of fragmented downloads', () => {
+    // Regression: `~  10.00MiB` did not match, so the bar never moved for HLS
+    // and DASH streams.
+    expect(
+      parseProgressLine(
+        '[download]  12.3% of ~  10.00MiB at    1.23MiB/s ETA 00:07 (frag 3/40)',
+      ),
+    ).toEqual({
+      percent: 12.3,
+      totalSize: '10.00MiB',
+      currentSpeed: '1.23MiB/s',
+      eta: '00:07',
+    });
+    expect(
+      parseProgressLine(
+        '[download]   0.0% of ~   1.00KiB at  Unknown B/s ETA Unknown (frag 0/40)',
+      )?.percent,
+    ).toBe(0);
+  });
+
   it('ignores completion summaries without ETA (would freeze bar at 100%)', () => {
     expect(
       parseProgressLine(
