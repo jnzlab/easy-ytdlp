@@ -4,6 +4,8 @@ import {
   availableSubtitleLangs,
   defaultAutoCaptions,
   isPlaylistUrl,
+  playlistEntries,
+  playlistSize,
 } from '../src/questions.js';
 import type { VideoMeta } from '../src/types.js';
 
@@ -76,6 +78,30 @@ describe('defaultAutoCaptions', () => {
 
   it('keeps everything on sites without translated captions', () => {
     expect(defaultAutoCaptions(['en', 'es'])).toEqual(['en', 'es']);
+  });
+});
+
+describe('playlistEntries', () => {
+  const channel: VideoMeta = {
+    playlist_count: 2,
+    entries: [
+      { entries: [{ title: 'A', duration: 60, url: 'https://example.com/a' }] },
+      { entries: [{ title: 'B', duration: 30, url: 'https://example.com/b' }] },
+    ],
+  };
+
+  it('looks inside the tabs of a channel', () => {
+    expect(playlistEntries(channel).map((e) => [e.index, e.title])).toEqual([
+      [1, 'A'],
+      [2, 'B'],
+    ]);
+  });
+
+  it('adds up the running time when every video has one', () => {
+    expect(playlistSize(channel)).toBe('2 videos · 1m 30s');
+    expect(
+      playlistSize({ playlist_count: 1, entries: [{ url: 'https://example.com/a' }] }),
+    ).toBe('1 video');
   });
 });
 

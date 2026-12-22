@@ -15,13 +15,17 @@ vi.mock('@clack/prompts', () => ({
   ),
   isCancel: vi.fn(() => false),
   cancel: vi.fn(),
+  spinner: vi.fn(() => ({ start: vi.fn(), stop: vi.fn(), message: vi.fn() })),
   log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 vi.mock('../src/preferences.js', () => ({
   loadPreferences: vi.fn(async () => ({ outputDir: '/out' })),
   savePreferences: vi.fn(async () => {}),
 }));
-vi.mock('../src/ui.js', () => ({ showNote: vi.fn() }));
+vi.mock('../src/ui.js', async (original) => ({
+  ...(await original<typeof import('../src/ui.js')>()),
+  showNote: vi.fn(),
+}));
 
 const p = await import('@clack/prompts');
 const { askQuestions } = await import('../src/questions.js');
@@ -80,6 +84,67 @@ describe('askQuestions playlist scope', () => {
     // Not "single": these settings are shared with any other URLs in the run,
     // and one of those may be a playlist.
     expect(answers.playlist).toEqual({ kind: 'auto' });
+  });
+});
+
+describe('choosing videos from a playlist', () => {
+  const list: VideoMeta = {
+    _type: 'playlist',
+    title: 'Some playlist',
+    playlist_count: 4,
+    entries: [
+      { title: 'One', duration: 61, url: 'https://youtu.be/aaaaaaaaaaa' },
+      { title: '[Private video]', url: 'https://youtu.be/bbbbbbbbbbb' },
+      { title: 'Three', duration: 5, url: 'https://youtu.be/ccccccccccc' },
+      { title: 'Four', url: 'https://youtu.be/ddddddddddd' },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('downloads exactly the ticked videos, by their own links', async () => {
+    vi.mocked(p.select).mockResolvedValueOnce('choose');
+    vi.mocked(p.multiselect).mockResolvedValueOnce(['1', '4']);
+
+    const answers = await askQuestions(BARE, list);
+
+    const { options } = vi.mocked(p.multiselect).mock.calls[0]![0];
+    expect(options.map((o) => (o as { label: string }).label)).toEqual([
+      '1. One · 1m 1s',
+      '3. Three · 5s',
+      '4. Four',
+    ]);
+    expect(answers.urls).toEqual([
+      'https://youtu.be/aaaaaaaaaaa',
+      'https://youtu.be/ddddddddddd',
+    ]);
+    expect(answers.playlist).toEqual({ kind: 'chosen', count: 2, total: 3 });
+    expect(buildFlags(answers)).not.toContain('--playlist-items');
+  });
+
+  it('lists the playlist behind a video link only when asked to', async () => {
+    const fetchMeta = vi.fn(async () => list);
+    await askQuestions(IN_LIST, {}, {}, fetchMeta);
+    expect(fetchMeta).not.toHaveBeenCalled();
+
+    vi.mocked(p.select).mockResolvedValueOnce('choose');
+    vi.mocked(p.multiselect).mockResolvedValueOnce(['3']);
+    const answers = await askQuestions(IN_LIST, {}, {}, fetchMeta);
+
+    expect(fetchMeta).toHaveBeenCalledWith(IN_LIST, { wholePlaylist: true });
+    expect(answers.urls).toEqual(['https://youtu.be/ccccccccccc']);
+  });
+
+  it('asks again when the playlist cannot be loaded', async () => {
+    vi.mocked(p.select).mockResolvedValueOnce('choose');
+    const answers = await askQuestions(IN_LIST, {}, {}, async () => {
+      throw new Error('offline');
+    });
+
+    expect(p.log.error).toHaveBeenCalledWith('offline');
+    expect(answers.playlist).toEqual({ kind: 'single' });
   });
 });
 

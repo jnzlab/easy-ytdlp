@@ -160,12 +160,13 @@ function humanizeError(raw: string, url = ''): string {
  * YouTube frequently has no pre-merged format any more, so
  * `--ignore-no-formats-error` keeps metadata from depending on one.
  */
-function metadataArgs(url: string): string[] {
+function metadataArgs(url: string, wholePlaylist: boolean): string[] {
   return [
     ...youtubeCompatFlags(),
     '-J',
     '--flat-playlist',
-    '--no-playlist',
+    // For a video link that also names its playlist, which of the two to describe.
+    wholePlaylist ? '--yes-playlist' : '--no-playlist',
     '--ignore-no-formats-error',
     '-f',
     'b',
@@ -185,10 +186,11 @@ function countVideos(entries: VideoMeta[]): number {
 export async function fetchMetadata(
   ytDlp: YTDlpWrapInstance,
   url: string,
+  options: { wholePlaylist?: boolean } = {},
 ): Promise<VideoMeta> {
   try {
     const meta = JSON.parse(
-      await ytDlp.execPromise(metadataArgs(url)),
+      await ytDlp.execPromise(metadataArgs(url, options.wholePlaylist ?? false)),
     ) as VideoMeta | null;
     if (!meta) throw new Error('yt-dlp returned no information for this URL.');
     if (meta._type !== 'playlist') return meta;

@@ -12,7 +12,7 @@ import {
   summarizeAnswers,
 } from '../src/questions.js';
 import type { Answers } from '../src/types.js';
-import { wrapText } from '../src/ui.js';
+import { truncate, wrapText } from '../src/ui.js';
 import { youtubeCompatFlags } from '../src/youtube-compat.js';
 
 describe('wrapText', () => {
@@ -40,6 +40,15 @@ describe('wrapText', () => {
       'yt-dlp\n  --sponsorblock-remove default\n  --print after_move:filepath';
     const wrapped = wrapText(cmd, 80);
     expect(wrapped).toContain('--sponsorblock-remove default');
+  });
+});
+
+describe('truncate', () => {
+  it('fits text to terminal columns', () => {
+    expect(truncate('short', 10)).toBe('short');
+    expect(truncate('a longer title', 9)).toBe('a longer…');
+    // Wide characters take two columns each
+    expect(truncate('日本語のタイトル', 9)).toBe('日本語の…');
   });
 });
 

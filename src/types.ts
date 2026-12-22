@@ -32,7 +32,9 @@ export type PlaylistMode =
   | { kind: 'auto' }
   | { kind: 'single' }
   | { kind: 'all' }
-  | { kind: 'range'; start: number; stop: number };
+  | { kind: 'range'; start: number; stop: number }
+  /** Picked from the list; `Answers.urls` holds each video's own link. */
+  | { kind: 'chosen'; count: number; total: number };
 
 /** Filename template preset (plain-English choices). */
 export type FilenamePreset = 'title' | 'title-channel' | 'title-date';
@@ -90,6 +92,8 @@ export interface VideoMeta {
   automatic_captions?: Record<string, unknown[]>;
   thumbnail?: string;
   thumbnails?: unknown[];
+  /** Link to a playlist entry. */
+  url?: string;
   /** Playlist entries; a channel nests one playlist per tab. */
   entries?: VideoMeta[];
 }

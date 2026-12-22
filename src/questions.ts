@@ -15,7 +15,7 @@ import type {
 } from './types.js';
 import type { Presets } from './options.js';
 import { loadPreferences, savePreferences } from './preferences.js';
-import { showNote } from './ui.js';
+import { contentWidth, showNote, truncate } from './ui.js';
 
 function isCancel(value: unknown): boolean {
   return p.isCancel(value);
@@ -170,10 +170,73 @@ export function isPlaylistUrl(url: string, meta: VideoMeta): boolean {
   }
 }
 
-/** True for a URL that *is* a playlist rather than a video inside one. */
-function isBarePlaylist(meta: VideoMeta): boolean {
-  return meta._type === 'playlist';
+/** Fetch metadata while the wizard is running. */
+export type FetchMeta = (
+  url: string,
+  options?: { wholePlaylist?: boolean },
+) => Promise<VideoMeta>;
+
+type PlaylistEntry = { index: number; url: string; title: string; duration?: number };
+
+/**
+ * The downloadable videos of a playlist, numbered as listed. Looks inside
+ * nested playlists (channel tabs) and leaves out removed and private videos.
+ */
+export function playlistEntries(meta: VideoMeta): PlaylistEntry[] {
+  const flatten = (entries: VideoMeta[]): VideoMeta[] =>
+    entries.flatMap((entry) => (entry.entries ? flatten(entry.entries) : [entry]));
+
+  return flatten(meta.entries ?? []).flatMap((entry, i) => {
+    const url = entry.url ?? entry.webpage_url;
+    const gone = /^\[(?:Private|Deleted) video\]$/.test(entry.title ?? '');
+    if (!url || !looksLikeUrl(url) || gone) return [];
+    return [
+      {
+        index: i + 1,
+        url,
+        title: entry.title ?? url,
+        duration: entry.duration ?? undefined,
+      },
+    ];
+  });
 }
+
+/** e.g. "8 videos · 1h 2m 5s"; leaves the time out when any video lacks one. */
+export function playlistSize(meta: VideoMeta): string {
+  const count =
+    meta.playlist_count === 1 ? '1 video' : `${meta.playlist_count ?? '?'} videos`;
+  const durations = playlistEntries(meta).map((entry) => entry.duration);
+  if (durations.length === 0 || durations.some((d) => d == null)) return count;
+  const total = durations.reduce<number>((sum, d) => sum + (d ?? 0), 0);
+  return `${count} · ${formatDuration(total)}`;
+}
+
+/** Let the user tick videos off the playlist. */
+async function chooseVideos(entries: PlaylistEntry[]): Promise<PlaylistEntry[]> {
+  const numberWidth = String(entries.at(-1)!.index).length;
+  const picked = await p.multiselect({
+    message: 'Choose videos (space to select, a for all, enter to confirm)',
+    options: entries.map((entry) => {
+      const duration =
+        entry.duration == null ? '' : ` · ${formatDuration(entry.duration)}`;
+      const title = truncate(
+        entry.title,
+        contentWidth(12) - numberWidth - duration.length,
+      );
+      return {
+        value: String(entry.index),
+        label: `${String(entry.index).padStart(numberWidth)}. ${title}${duration}`,
+      };
+    }),
+    maxItems: 12,
+    required: true,
+  });
+  exitOnCancel(picked);
+  const indexes = new Set(picked as string[]);
+  return entries.filter((entry) => indexes.has(String(entry.index)));
+}
+
+type PlaylistScope = { playlist: PlaylistMode; urls: string[] };
 
 /**
  * Ask how much of a playlist to download.
@@ -183,34 +246,74 @@ function isBarePlaylist(meta: VideoMeta): boolean {
  * defaulting it silently meant a bare playlist URL downloaded exactly one
  * video after the wizard had just reported "N videos".
  */
-async function askPlaylistScope(meta: VideoMeta): Promise<PlaylistMode> {
-  const bare = isBarePlaylist(meta);
-  const count = meta.playlist_count ?? undefined;
+async function askPlaylistScope(
+  url: string,
+  meta: VideoMeta,
+  fetchMeta?: FetchMeta,
+): Promise<PlaylistScope> {
+  const bare = meta._type === 'playlist';
+  // A video link only describes the video, so its playlist is listed on demand.
+  let list = bare ? meta : undefined;
 
-  const pl = await p.select({
-    message: bare
-      ? `This is a playlist${count ? ` (${count} videos)` : ''}. What should we download?`
-      : 'This video is part of a playlist. What should we download?',
-    // A bare playlist link almost always means "the playlist"; a watch link
-    // that happens to carry ?list= almost always means "this video".
-    initialValue: bare ? 'all' : 'single',
-    options: bare
-      ? [
-          { value: 'all', label: 'Whole playlist' },
-          { value: 'single', label: 'Just the first video' },
-          { value: 'range', label: 'A specific range' },
-        ]
-      : [
-          { value: 'single', label: 'Just this video' },
-          { value: 'all', label: 'Whole playlist' },
-          { value: 'range', label: 'A specific range' },
-        ],
-  });
-  exitOnCancel(pl);
+  while (true) {
+    const count = list?.playlist_count ?? undefined;
+    const canChoose = list ? playlistEntries(list).length > 0 : fetchMeta != null;
+    const whole = { value: 'all', label: 'Whole playlist' };
+    const choose = { value: 'choose', label: 'Choose videos…' };
+    const range = { value: 'range', label: 'A range, by position…' };
 
-  if (pl === 'single') return { kind: 'single' };
-  if (pl === 'all') return { kind: 'all' };
+    const pl = await p.select({
+      message: bare
+        ? `This is a playlist${count ? ` (${count} videos)` : ''}. What should we download?`
+        : 'This video is part of a playlist. What should we download?',
+      // A bare playlist link almost always means "the playlist"; a watch link
+      // that happens to carry ?list= almost always means "this video".
+      initialValue: bare ? 'all' : 'single',
+      options: [
+        ...(bare ? [] : [{ value: 'single', label: 'Just this video' }]),
+        whole,
+        ...(canChoose ? [choose] : []),
+        range,
+      ],
+    });
+    exitOnCancel(pl);
 
+    if (pl === 'single') return { playlist: { kind: 'single' }, urls: [url] };
+    if (pl === 'all') return { playlist: { kind: 'all' }, urls: [url] };
+    if (pl === 'range') {
+      return { playlist: await askPlaylistRange(count), urls: [url] };
+    }
+
+    if (!list) {
+      const spinner = p.spinner();
+      spinner.start('Loading the playlist…');
+      try {
+        list = await fetchMeta!(url, { wholePlaylist: true });
+        spinner.stop(`${list.title ?? 'Playlist'} · ${playlistSize(list)}`);
+      } catch (err) {
+        spinner.stop('Could not load the playlist');
+        p.log.error(err instanceof Error ? err.message : String(err));
+        fetchMeta = undefined;
+        continue;
+      }
+    }
+
+    const entries = playlistEntries(list);
+    if (entries.length === 0) {
+      p.log.warn('No downloadable videos found in this playlist.');
+      continue;
+    }
+    // Download by each video's own link, not its position: YouTube generates
+    // Mix playlists anew on every request, so positions don't stay put.
+    const chosen = await chooseVideos(entries);
+    return {
+      playlist: { kind: 'chosen', count: chosen.length, total: entries.length },
+      urls: chosen.map((entry) => entry.url),
+    };
+  }
+}
+
+async function askPlaylistRange(count?: number): Promise<PlaylistMode> {
   const start = await p.text({
     message: 'Playlist start index (1-based)',
     initialValue: '1',
@@ -259,6 +362,9 @@ export function playlistLabel(playlist: PlaylistMode): string {
   }
   if (playlist.kind === 'single') return 'Just this video';
   if (playlist.kind === 'all') return 'Whole playlist';
+  if (playlist.kind === 'chosen') {
+    return `${playlist.count} chosen of ${playlist.total}`;
+  }
   return `Playlist items ${playlist.start}:${playlist.stop}`;
 }
 
@@ -356,7 +462,13 @@ export async function askQuestions(
   url: string,
   meta: VideoMeta,
   given: Presets = {},
+  fetchMeta?: FetchMeta,
 ): Promise<Answers> {
+  const { playlist, urls }: PlaylistScope =
+    !given.playlist && isPlaylistUrl(url, meta)
+      ? await askPlaylistScope(url, meta, fetchMeta)
+      : { playlist: given.playlist ?? { kind: 'auto' }, urls: [url] };
+
   const mode = given.mode ?? (await p.select({
     message: 'What do you want to download?',
     options: [
@@ -380,7 +492,6 @@ export async function askQuestions(
   let subMode: SubtitleMode = 'none';
   let subLangs: string[] = [];
   let subAuto = false;
-  let playlist: PlaylistMode = given.playlist ?? { kind: 'auto' };
   let filenamePreset: FilenamePreset = given.filenamePreset ?? 'title';
   let extras = [
     given.embedThumbnail && 'thumbnail',
@@ -462,10 +573,6 @@ export async function askQuestions(
     subMode = given.subtitleMode;
     subLangs = given.subtitleLanguages ?? [];
     subAuto = subMode !== 'none' && given.autoSubtitles !== false;
-  }
-
-  if (!given.playlist && isPlaylistUrl(url, meta)) {
-    playlist = await askPlaylistScope(meta);
   }
 
   const outputDir = given.outputDir ?? (await askOutputDir());
@@ -558,7 +665,7 @@ export async function askQuestions(
   }
 
   const answers: Answers = {
-    urls: [url],
+    urls,
     mode: selectedMode,
     videoQuality,
     container,

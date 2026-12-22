@@ -159,6 +159,9 @@ describe('fetchMetadata', () => {
     expect(meta).toEqual({ _type: 'video', id: 'x', title: 'T' });
     // A video link inside a playlist must describe the video, not the list.
     expect(calls[0]).toContain('--no-playlist');
+
+    await fetchMetadata(ytDlp, 'https://youtu.be/x?list=PL1', { wholePlaylist: true });
+    expect(calls[1]).toContain('--yes-playlist');
   });
 
   it('never lets a missing pre-merged format abort the metadata fetch', async () => {

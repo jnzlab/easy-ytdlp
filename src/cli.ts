@@ -7,6 +7,7 @@ import { fetchMetadata, progressFlags } from './downloader.js';
 import { ensureFfmpegIfNeeded } from './ffmpeg.js';
 import {
   askQuestions,
+  playlistSize,
   promptUrls,
   formatDuration,
   summarizeAnswers,
@@ -133,7 +134,7 @@ async function gatherMetadata(
           title: m.title ?? 'Unknown title',
           uploader: m.uploader ?? 'Unknown uploader',
           duration: isPlaylist
-            ? `${m.playlist_count ?? '?'} videos`
+            ? playlistSize(m)
             : formatDuration(m.duration),
         });
       } else {
@@ -244,9 +245,13 @@ async function runWizard(urlsArg?: string[], opts: CliOptions = {}) {
 
   let answers: Answers;
   while (true) {
-    answers = await askQuestions(primary.url, primary.meta, given);
-    // Use all user-provided URLs, not just the first one
-    answers.urls = urls;
+    answers = await askQuestions(primary.url, primary.meta, given, (u, o) =>
+      fetchMetadata(ytDlp, u, o),
+    );
+    // Use all user-provided URLs. The questions may have replaced the first one
+    // with the videos chosen from its playlist.
+    const chosen = answers.urls;
+    answers.urls = urls.flatMap((u) => (u === primary.url ? chosen : [u]));
     if (opts.showCommand) {
       answers.showCommand = true;
     }

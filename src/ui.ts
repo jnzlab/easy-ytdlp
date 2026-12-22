@@ -6,6 +6,25 @@ export function contentWidth(pad = 8): number {
   return Math.max(40, cols - pad);
 }
 
+/**
+ * Shorten text to a number of terminal columns. Counts CJK and emoji as two,
+ * which is what terminals give them, so list rows never wrap.
+ */
+export function truncate(text: string, columns: number): string {
+  const width = (char: string) => (char.codePointAt(0)! >= 0x1100 ? 2 : 1);
+  const chars = [...text];
+  if (chars.reduce((sum, char) => sum + width(char), 0) <= columns) return text;
+
+  let out = '';
+  let used = 1; // the ellipsis
+  for (const char of chars) {
+    used += width(char);
+    if (used > columns) break;
+    out += char;
+  }
+  return `${out.trimEnd()}…`;
+}
+
 /** Word-wrap (or hard-break) text so clack note boxes don't overflow and merge. */
 export function wrapText(text: string, width = contentWidth()): string {
   return text

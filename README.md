@@ -31,7 +31,7 @@ easy-ytdlp update-binary                   # force-refresh the cached yt-dlp bin
 
 Batch files may include blank lines and comments that start with `#`.
 When multiple URLs are provided, easy-ytdlp fetches metadata for each URL, then asks one set of questions using the first URL with valid metadata as the prompt context.
-The default wizard keeps common downloads short. For a playlist link it also asks how much of the playlist to download, defaulting to the whole playlist (or to just the video, for a video link that happens to be part of a playlist). Choose advanced options to customize subtitles, filename presets, containers, and embeds.
+The default wizard keeps common downloads short. For a playlist link it first asks what to download: the whole playlist, videos you tick off a list, or a range. A video link that happens to be part of a playlist defaults to just that video. Choose advanced options to customize subtitles, filename presets, containers, and embeds.
 
 Options such as `--mode audio` or `--output ~/Music` work here too: the wizard skips the questions they answer.
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Choose which videos of a playlist to download. After pasting a playlist link,
+  pick "Choose videos…" and tick them off a list showing each title and length.
+  This also works for channels, and for a video link that is part of a playlist.
+- Playlists show their total running time.
+
 ## 1.3.0 - 2026-12-22
 
 ### Fixed

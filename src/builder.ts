@@ -135,6 +135,7 @@ export function buildFlags(answers: Answers): string[] {
   // Playlist handling
   switch (answers.playlist.kind) {
     case 'auto':
+    case 'chosen':
       // Only affects a URL that names a video AND a playlist; a link to a
       // playlist itself still downloads in full.
       flags.push('--no-playlist');
