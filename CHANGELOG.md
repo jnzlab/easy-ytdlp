@@ -22,6 +22,9 @@
   succeeded, it used to be `0`.
 - `--playlist-range 2:5` works on its own instead of being ignored without
   `--playlist range`. Combining it with another `--playlist` value is an error.
+- Asking for subtitles without naming a language no longer requests about 160
+  machine-translated caption files from YouTube. It fetches every uploaded
+  subtitle, or the original auto-captions when nothing was uploaded.
 
 ## 1.2.2 - 2026-12-04
 

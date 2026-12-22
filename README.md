@@ -51,7 +51,7 @@ Useful flags:
 - `--quality best|1080|720|480|<height>`
 - `--container best|mp4|mkv|webm`
 - `--audio-format best|mp3|m4a|opus|flac|wav`
-- `--subs none|embed|write|both --sub-langs en,es` (add `--no-auto-subs` for manual subtitles only)
+- `--subs none|embed|write|both --sub-langs en,es` (without `--sub-langs`: every uploaded subtitle, or the original auto-captions if there are none; add `--no-auto-subs` for uploaded subtitles only)
 - `--playlist auto|single|all` or `--playlist-range 2:5` (default `auto`: a playlist link downloads in full, a video link just that video)
 - `--filename title|title-channel|title-date`
 - `--embed-thumbnail --embed-metadata --sponsorblock`

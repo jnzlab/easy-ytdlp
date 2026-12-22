@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   availableResolutions,
   availableSubtitleLangs,
+  defaultAutoCaptions,
   isPlaylistUrl,
 } from '../src/questions.js';
 import type { VideoMeta } from '../src/types.js';
@@ -65,6 +66,16 @@ describe('availableSubtitleLangs', () => {
 
   it('handles metadata with no subtitle information', () => {
     expect(availableSubtitleLangs({})).toEqual({ langs: [], automatic: true });
+  });
+});
+
+describe('defaultAutoCaptions', () => {
+  it('skips machine translations where the original is marked', () => {
+    expect(defaultAutoCaptions(['de', 'en', 'en-orig', 'fr'])).toEqual(['.*-orig']);
+  });
+
+  it('keeps everything on sites without translated captions', () => {
+    expect(defaultAutoCaptions(['en', 'es'])).toEqual(['en', 'es']);
   });
 });
 
