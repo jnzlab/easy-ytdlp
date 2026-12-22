@@ -76,29 +76,11 @@ export function showNote(body: string, title: string): void {
 }
 
 /**
- * Show saved file paths. Uses clack's `log.success()` for each path
- * instead of raw console.log, so the output stays visually consistent
- * and avoids terminal artifacts from mixing clack-managed output with
- * direct writes.
- */
-export function showSaved(paths: string[]): void {
-  if (paths.length === 0) return;
-  if (paths.length === 1) {
-    p.log.success(paths[0]!);
-    return;
-  }
-  p.log.success(`Saved ${paths.length} files`);
-  for (const filePath of paths) {
-    p.log.info(filePath);
-  }
-}
-
-/**
  * Show a long shell command without a clack box — boxes break on very long lines.
  * Prints a step label plus indented, wrapped flag lines.
  */
 export function showCommand(command: string): void {
-  p.log.step('yt-dlp command');
+  console.log('yt-dlp command:');
   // wrapText (not wrapLine) so multi-line flag lists keep each flag paired
   for (const line of wrapText(command, contentWidth(4)).split('\n')) {
     console.log(`  ${line}`);

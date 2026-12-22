@@ -1,41 +1,52 @@
 import { isAbsolute } from 'node:path';
-import cliProgress from 'cli-progress';
+import { StringDecoder } from 'node:string_decoder';
 import type { VideoMeta } from './types.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
 import { ffmpegInstallHint } from './ffmpeg.js';
 import { youtubeCompatFlags } from './youtube-compat.js';
 import { isJsRuntimeError } from './deno.js';
 
-export interface DownloadResult {
-  filepaths: string[];
-  /**
-   * Set when yt-dlp failed after saving some files, e.g. a playlist with one
-   * removed video: yt-dlp downloads the rest and still exits non-zero.
-   */
-  error?: string;
-}
+/** What yt-dlp reports while it works. */
+export type DownloadEvent =
+  /** It starts on a video; `count` is how many the link stands for. */
+  | { type: 'video'; title?: string; bytes?: number; count?: number }
+  | { type: 'progress'; downloaded: number; total?: number; speed?: number }
+  /** One of the video's streams, such as its sound, is complete. */
+  | { type: 'stream-done'; bytes?: number }
+  /** Work after downloading, such as joining picture and sound. */
+  | { type: 'step'; label: string }
+  | { type: 'saved'; path: string };
 
-export type ProgressPayload = {
-  percent: number;
-  totalSize?: string;
-  currentSpeed?: string;
-  eta?: string;
-};
+const VIDEO_TAG = 'easy-ytdlp:video ';
+const PROGRESS_TAG = 'easy-ytdlp:progress ';
+const STEP_TAG = 'easy-ytdlp:step ';
 
 /**
- * Live progress: `[download]  12.3% of 10.00MiB at 1.23MiB/s ETA 00:07`.
- * Fragmented (HLS/DASH) downloads estimate the size, which yt-dlp pads as
- * `of ~  10.00MiB`, and the speed may be `Unknown B/s`.
+ * Have yt-dlp report in a form made for programs. Only for our own display, so
+ * it is left out of the command shown to the user.
  */
-const LIVE_PROGRESS_RE =
-  /\[download\]\s+([\d.]+)%(?:\s+of\s+~?\s*(\S+))?(?:\s+at\s+(Unknown B\/s|\S+))?\s+ETA\s+(\S+)/i;
+const REPORT_FLAGS = [
+  '--print',
+  `before_dl:${VIDEO_TAG}%(.{title,n_entries,filesize,filesize_approx})j`,
+  '--progress-template',
+  `download:${PROGRESS_TAG}%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed})j`,
+  '--progress-template',
+  `postprocess:${STEP_TAG}%(progress.postprocessor)s %(progress.status)s`,
+];
 
-/** Printed once per finished stream: `[download] 100% of 10.00MiB in 00:05`. */
-const STREAM_DONE_RE = /^\[download\]\s+100(?:\.0)?%.*\sin\s/i;
-
-/** Post-processor labels we surface while ffmpeg/embeds run after 100%. */
-const POSTPROCESS_RE =
-  /^\[(?<name>Merger|ExtractAudio|EmbedSubtitle|EmbedThumbnail|Metadata|ModifyChapters|SponsorBlock|VideoRemuxer|VideoConvertor|MoveFiles|ThumbnailsConvertor|SubtitlesConvertor)\]/i;
+const STEP_LABELS: Record<string, string> = {
+  Merger: 'Joining picture and sound…',
+  ExtractAudio: 'Converting the sound…',
+  EmbedSubtitle: 'Adding subtitles…',
+  EmbedThumbnail: 'Adding the cover image…',
+  Metadata: 'Adding video details…',
+  ModifyChapters: 'Removing sponsor segments…',
+  SponsorBlock: 'Looking up sponsor segments…',
+  VideoRemuxer: 'Changing the file type…',
+  VideoConvertor: 'Converting…',
+  ThumbnailsConvertor: 'Preparing the cover image…',
+  SubtitlesConvertor: 'Converting subtitles…',
+};
 
 function stripAnsi(text: string): string {
   return text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
@@ -211,49 +222,51 @@ export async function fetchMetadata(
   }
 }
 
-/**
- * Parse a single yt-dlp stderr/stdout line for *live* download progress.
- * Ignores completion summaries like `100% of 12MiB in 00:01` (no ETA) —
- * those were freezing the bar at 100% after the first stream finished.
- */
-export function parseProgressLine(line: string): ProgressPayload | null {
-  const cleaned = stripAnsi(line).trim();
-  // Completion summary: "100% of 12.3MiB in 00:01 at 5MiB/s" — not live
-  if (/\bin\b/i.test(cleaned) && !/\bETA\b/i.test(cleaned)) {
-    return null;
-  }
-  const m = cleaned.match(LIVE_PROGRESS_RE);
-  if (!m) return null;
-  const percent = parseFloat(m[1]!);
-  if (!Number.isFinite(percent)) return null;
-  return {
-    percent,
-    totalSize: m[2],
-    currentSpeed: m[3],
-    eta: m[4],
-  };
-}
+/** Understand one line of yt-dlp's output; null when it says nothing new. */
+export function parseReport(line: string): DownloadEvent | null {
+  const text = stripAnsi(line).trim();
 
-export function parsePostprocessLine(line: string): string | null {
-  const cleaned = stripAnsi(line).trim();
-  if (/\sfinished$/.test(cleaned)) return null;
-  const m = cleaned.match(POSTPROCESS_RE);
-  if (!m?.groups?.name) return null;
-  const labels: Record<string, string> = {
-    Merger: 'Merging video + audio…',
-    ExtractAudio: 'Extracting audio…',
-    EmbedSubtitle: 'Embedding subtitles…',
-    EmbedThumbnail: 'Embedding thumbnail…',
-    Metadata: 'Embedding metadata…',
-    ModifyChapters: 'Removing sponsor segments…',
-    SponsorBlock: 'SponsorBlock…',
-    VideoRemuxer: 'Remuxing…',
-    VideoConvertor: 'Converting…',
-    MoveFiles: 'Moving file…',
-    ThumbnailsConvertor: 'Processing thumbnail…',
-    SubtitlesConvertor: 'Processing subtitles…',
-  };
-  return labels[m.groups.name] ?? `${m.groups.name}…`;
+  if (text.startsWith(VIDEO_TAG)) {
+    const video = JSON.parse(text.slice(VIDEO_TAG.length)) as {
+      title?: string;
+      n_entries?: number;
+      filesize?: number;
+      filesize_approx?: number;
+    };
+    return {
+      type: 'video',
+      title: video.title,
+      count: video.n_entries,
+      bytes: video.filesize ?? video.filesize_approx,
+    };
+  }
+
+  if (text.startsWith(PROGRESS_TAG)) {
+    const progress = JSON.parse(text.slice(PROGRESS_TAG.length)) as {
+      status?: string;
+      downloaded_bytes?: number;
+      total_bytes?: number;
+      total_bytes_estimate?: number;
+      speed?: number;
+    };
+    const total = progress.total_bytes ?? progress.total_bytes_estimate;
+    if (progress.status === 'finished') return { type: 'stream-done', bytes: total };
+    return {
+      type: 'progress',
+      downloaded: progress.downloaded_bytes ?? 0,
+      total,
+      speed: progress.speed,
+    };
+  }
+
+  if (text.startsWith(STEP_TAG)) {
+    const [name = '', status] = text.slice(STEP_TAG.length).split(' ');
+    const label = STEP_LABELS[name];
+    return label && status !== 'finished' ? { type: 'step', label } : null;
+  }
+
+  // `--print after_move:filepath` prints absolute paths.
+  return isAbsolute(text) ? { type: 'saved', path: text } : null;
 }
 
 /**
@@ -265,217 +278,63 @@ export function progressFlags(): string[] {
 }
 
 /**
- * `--print` puts yt-dlp in quiet mode, which hides its `[Merger] …` lines.
- * This template reports each post-processing step even so. It only feeds our
- * own display, so it is left out of the command shown to the user.
- */
-const POSTPROCESS_TEMPLATE_FLAGS = [
-  '--progress-template',
-  'postprocess:[%(progress.postprocessor)s] %(progress.status)s',
-];
-
-/**
- * Run yt-dlp with the given flags, show a progress bar, and collect
- * after_move:filepath lines printed by yt-dlp.
- *
- * Note: we parse the output ourselves because yt-dlp-wrap's own progress
- * events lack the speed and ETA of current yt-dlp versions.
+ * Run yt-dlp with the given flags and pass on what it reports. Rejects when
+ * anything failed, even if a playlist's other videos were saved.
  */
 export async function runDownload(
   ytDlp: YTDlpWrapInstance,
   flags: string[],
-  options: { label?: string; url?: string } = {},
-): Promise<DownloadResult> {
-  const filepaths: string[] = [];
+  options: {
+    url?: string;
+    onEvent?: (event: DownloadEvent) => void;
+    /** Stops yt-dlp. */
+    signal?: AbortSignal;
+  } = {},
+): Promise<void> {
   let lastError = '';
-  let part = 1;
-
-  // Leave a blank line so the bar isn't glued to clack's last log line
-  console.log();
-
-  const bar = new cliProgress.SingleBar(
-    {
-      // Use custom tokens — built-in `{eta}` is seconds-remaining and hits 0 at 100%
-      format:
-        '  {phase} |{bar}| {percentage}% | {dl_speed} | ETA {dl_eta}',
-      barCompleteChar: '\u2588',
-      barIncompleteChar: '\u2591',
-      hideCursor: true,
-      clearOnComplete: false,
-      // CRITICAL: must be false — YouTube DASH hits 100% per stream; stopping
-      // here froze the bar while audio/merge still ran for minutes.
-      stopOnComplete: false,
-      forceRedraw: true,
-      stream: process.stderr,
-    },
-    cliProgress.Presets.shades_classic,
-  );
-
-  let barStarted = false;
-  let lastPercent = 0;
-  let streamDone = false;
-
-  /** e.g. "Downloading 1 of 3 (2)" for the second stream of the first URL. */
-  const downloadPhase = () =>
-    ['Downloading', options.label, part > 1 ? `(${part})` : '']
-      .filter(Boolean)
-      .join(' ');
-
-  const ensureBar = () => {
-    if (!barStarted) {
-      bar.start(100, 0, {
-        phase: downloadPhase(),
-        dl_speed: 'starting…',
-        dl_eta: '—',
-      });
-      barStarted = true;
-    }
-  };
-
-  const updateBar = (progress: ProgressPayload) => {
-    const percent = Math.min(100, Math.max(0, progress.percent));
-    if (!Number.isFinite(percent)) return;
-
-    // New stream after a finished one (e.g. video 100% → audio 0%). A falling
-    // percentage alone doesn't mean that: fragmented downloads revise theirs.
-    if (streamDone) {
-      part += 1;
-      streamDone = false;
-    }
-    lastPercent = percent;
-
-    ensureBar();
-    bar.update(percent, {
-      phase: downloadPhase(),
-      dl_speed: progress.currentSpeed ?? 'N/A',
-      dl_eta: progress.eta && progress.eta !== 'Unknown' ? progress.eta : '—',
-    });
-  };
-
-  const setPhase = (phase: string) => {
-    ensureBar();
-    // Keep current percent; just refresh the label during post-processing
-    bar.update(Math.min(99, Math.max(lastPercent, 1)), {
-      phase,
-      dl_speed: '…',
-      dl_eta: '—',
-    });
-  };
-
-  const handleLine = (raw: string) => {
-    const trimmed = stripAnsi(raw).trim();
-    if (!trimmed) return;
-
-    if (STREAM_DONE_RE.test(trimmed)) {
-      streamDone = true;
-      return;
-    }
-
-    const progress = parseProgressLine(trimmed);
-    if (progress) {
-      updateBar(progress);
-      return;
-    }
-
-    const post = parsePostprocessLine(trimmed);
-    if (post) {
-      setPhase(post);
-    }
-  };
-
-  const execFlags = [
-    ...youtubeCompatFlags(),
-    ...progressFlags(),
-    ...POSTPROCESS_TEMPLATE_FLAGS,
-    ...flags,
-  ];
 
   return new Promise((resolve, reject) => {
-    const fail = (raw: string) => {
-      const message = humanizeError(raw, options.url);
-      if (filepaths.length > 0) resolve({ filepaths, error: message });
-      else reject(new Error(message));
-    };
+    const fail = (raw: string) => reject(new Error(humanizeError(raw, options.url)));
 
-    const emitter = ytDlp.exec(execFlags) as ReturnType<
-      YTDlpWrapInstance['exec']
-    > & {
+    const emitter = ytDlp.exec([
+      ...youtubeCompatFlags(),
+      ...progressFlags(),
+      ...REPORT_FLAGS,
+      ...flags,
+    ]) as ReturnType<YTDlpWrapInstance['exec']> & {
       on(event: 'error', listener: (err: Error) => void): unknown;
       on(event: 'close', listener: (code: number | null) => void): unknown;
     };
-
-    ensureBar();
-
     const proc = emitter.ytDlpProcess;
+    options.signal?.addEventListener('abort', () => proc?.kill?.('SIGINT'), { once: true });
 
-    // The bar hides the cursor, so Ctrl+C has to bring it back before exiting.
-    const onSignal = (signal: NodeJS.Signals) => {
-      stopBar();
-      proc?.kill?.(signal);
-      process.exit(signal === 'SIGINT' ? 130 : 143);
+    const handleLine = (line: string) => {
+      const event = parseReport(line);
+      if (event) options.onEvent?.(event);
     };
-    const stopBar = () => {
-      process.off('SIGINT', onSignal);
-      process.off('SIGTERM', onSignal);
-      bar.stop();
-      console.error();
+    const readLines = (stream: NodeJS.ReadableStream | undefined, onChunk?: (text: string) => void) => {
+      // Decodes across chunks, so a title's characters are never split.
+      const decoder = new StringDecoder('utf8');
+      let rest = '';
+      stream?.on('data', (chunk: Buffer | string) => {
+        const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+        onChunk?.(text);
+        const lines = (rest + text).split(/\r?\n|\r/);
+        rest = lines.pop() ?? '';
+        lines.forEach(handleLine);
+      });
     };
-    process.once('SIGINT', onSignal);
-    process.once('SIGTERM', onSignal);
-
-    if (proc?.stderr) {
-      let errBuf = '';
-      proc.stderr.on('data', (chunk: Buffer | string) => {
-        const text = chunk.toString();
-        if (/error|errno|traceback|ffmpeg/i.test(text)) {
-          lastError += text;
-        }
-        errBuf += text;
-        const lines = errBuf.split(/\r|\n/);
-        errBuf = lines.pop() ?? '';
-        for (const line of lines) handleLine(line);
-      });
-    }
-
-    if (proc?.stdout) {
-      let buffer = '';
-      proc.stdout.on('data', (chunk: Buffer | string) => {
-        buffer += chunk.toString();
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? '';
-        for (const line of lines) {
-          const trimmed = stripAnsi(line).trim();
-          if (!trimmed) continue;
-
-          handleLine(trimmed);
-
-          // `--print after_move:filepath` prints absolute paths; every other
-          // line starts with a "[tag]".
-          if (isAbsolute(trimmed)) filepaths.push(trimmed);
-        }
-      });
-    }
-
-    emitter.on('error', (err) => {
-      stopBar();
-      const combined = [err.message, lastError].filter(Boolean).join('\n');
-      fail(combined);
+    readLines(proc?.stdout);
+    readLines(proc?.stderr, (text) => {
+      if (/error|errno|traceback|ffmpeg/i.test(text)) lastError += text;
     });
 
+    emitter.on('error', (err) => {
+      fail([err.message, lastError].filter(Boolean).join('\n'));
+    });
     emitter.on('close', (code) => {
-      if (code === 0 || code === null) {
-        bar.update(100, {
-          phase: 'Done',
-          dl_speed: 'done',
-          dl_eta: '0s',
-        });
-      }
-      stopBar();
-      if (code !== 0 && code !== null) {
-        fail(lastError || `yt-dlp exited with code ${code}`);
-        return;
-      }
-      resolve({ filepaths });
+      if (code === 0 || code === null) resolve();
+      else fail(lastError || `yt-dlp exited with code ${code}`);
     });
   });
 }

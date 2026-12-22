@@ -17,6 +17,7 @@ export interface WizardResult {
   answers: Answers;
   /** Titles by link, for showing progress. */
   titles: Map<string, string>;
+  heading?: string;
 }
 
 const SPINNER = [...'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'];
@@ -152,7 +153,7 @@ export async function runWizard(
     if (answers.outputDir !== given.outputDir) {
       await savePreferences({ ...preferences, outputDir: answers.outputDir });
     }
-    return { ytDlp, answers, titles: form.titles() };
+    return { ytDlp, answers, titles: form.titles(), heading: form.heading() };
   } finally {
     screen.close();
   }

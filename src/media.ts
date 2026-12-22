@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Answers, VideoFormat, VideoMeta } from './types.js';
 
 export function looksLikeUrl(input: string): boolean {
@@ -38,9 +38,9 @@ export function shortPath(path: string): string {
     : path;
 }
 
-/** Undo `shortPath`, for folders the user types. */
+/** The absolute folder meant by a typed one, which may start with `~`. */
 export function fullPath(path: string): string {
-  return /^~(?=$|[\\/])/.test(path) ? join(homedir(), path.slice(1)) : path;
+  return resolve(/^~(?=$|[\\/])/.test(path) ? join(homedir(), path.slice(1)) : path);
 }
 
 /** e.g. "9.1 MB", "244 MB", "1.3 GB" */

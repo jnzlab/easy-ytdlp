@@ -14,6 +14,7 @@ import {
 } from './options.js';
 import { downloadAndReport } from './run.js';
 import type { Answers } from './types.js';
+import { printError } from './terminal.js';
 import { showCommand } from './ui.js';
 import { runWizard } from './wizard.js';
 import { youtubeCompatFlags } from './youtube-compat.js';
@@ -49,7 +50,7 @@ function commandForAnswers(answers: Answers): string {
 
 function showCommandForAnswers(answers: Answers): void {
   if (answers.urls.length > 1) {
-    p.log.info('Showing the command for the first URL. It will be repeated for each URL.');
+    console.log('This is the command for the first link. It is repeated for each one.');
   }
   showCommand(commandForAnswers(answers));
 }
@@ -60,7 +61,7 @@ async function gateOnFfmpeg(
   options: { canPrompt?: boolean } = {},
 ): Promise<void> {
   if ((await ensureFfmpegIfNeeded(answers, options)) === 'abort') {
-    p.cancel('Cancelled.');
+    console.log('Cancelled.');
     process.exit(0);
   }
 }
@@ -68,8 +69,8 @@ async function gateOnFfmpeg(
 /** Run with the given options and defaults, asking nothing. */
 async function runWithoutAsking(urls: string[], opts: CliOptions): Promise<void> {
   const answers = answersFromOptions(urls, opts);
-  const ytDlp = await createYtDlp({ onStatus: (message) => p.log.info(message) });
-  p.log.info(describeAnswers(answers));
+  const ytDlp = await createYtDlp({ onStatus: (message) => console.log(message) });
+  console.log(describeAnswers(answers));
   if (answers.showCommand) showCommandForAnswers(answers);
   await gateOnFfmpeg(answers, { canPrompt: false });
   if (!(await downloadAndReport(ytDlp, answers, { canPrompt: false }))) process.exit(1);
@@ -92,10 +93,10 @@ async function runInteractive(
     console.log('Cancelled.');
     return;
   }
-  const { ytDlp, answers } = chosen;
+  const { ytDlp, answers, titles, heading } = chosen;
   if (opts.showCommand) showCommandForAnswers(answers);
   await gateOnFfmpeg(answers);
-  if (!(await downloadAndReport(ytDlp, answers))) process.exit(1);
+  if (!(await downloadAndReport(ytDlp, answers, { titles, heading }))) process.exit(1);
 }
 
 async function runUpdateBinary() {
@@ -108,7 +109,7 @@ async function runUpdateBinary() {
     p.outro('Binary update complete');
   } catch (err) {
     spinner.stop('Update failed');
-    p.log.error(err instanceof Error ? err.message : String(err));
+    printError(err);
     process.exit(1);
   }
 }
@@ -160,8 +161,7 @@ program
         content = readFileSync(options.batchFile, 'utf-8');
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        p.log.error(`Could not read batch file "${options.batchFile}": ${detail}`);
-        process.exit(1);
+        throw new OptionError(`Could not read batch file "${options.batchFile}": ${detail}`);
       }
       const fileUrls = content
         .split(/\r?\n/)
@@ -187,6 +187,6 @@ program
   });
 
 program.parseAsync(process.argv).catch((err) => {
-  p.log.error(err instanceof Error ? err.message : String(err));
+  printError(err);
   process.exit(1);
 });

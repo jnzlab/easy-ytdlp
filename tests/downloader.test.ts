@@ -2,37 +2,48 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import {
   fetchMetadata,
+  parseReport,
   runDownload,
+  type DownloadEvent,
 } from '../src/downloader.js';
 import type { YTDlpWrapInstance } from '../src/yt-dlp-wrap.js';
 import { makeFakeYtDlp } from './fake-yt-dlp.js';
 
 describe('runDownload', () => {
-  it('collects filepaths from stdout and resolves on close', async () => {
+  it('passes on what yt-dlp reports, in order', async () => {
     const { ytDlp, calls } = makeFakeYtDlp([
-      { exit: 'close', code: 0, stdout: '/tmp/downloads/video.mp4' },
+      {
+        exit: 'close',
+        stdout: [
+          '[youtube] x: Downloading webpage',
+          'easy-ytdlp:video {"title": "Trial and Error", "filesize_approx": 30}',
+          'easy-ytdlp:progress {"status": "downloading", "downloaded_bytes": 5, "total_bytes": 20, "speed": 2.5}',
+          'easy-ytdlp:progress {"status": "finished", "total_bytes": 20}',
+          '/tmp/downloads/Trial and Error.mp4',
+        ].join('\n'),
+      },
     ]);
+    const events: DownloadEvent[] = [];
+    await runDownload(ytDlp, ['https://example.com/v'], {
+      onEvent: (event) => events.push(event),
+    });
 
-    const result = await runDownload(ytDlp, [
-      '--no-playlist',
-      'https://example.com/v',
+    expect(events).toEqual([
+      { type: 'video', title: 'Trial and Error', bytes: 30 },
+      { type: 'progress', downloaded: 5, total: 20, speed: 2.5 },
+      { type: 'stream-done', bytes: 20 },
+      { type: 'saved', path: '/tmp/downloads/Trial and Error.mp4' },
     ]);
-
-    expect(result.filepaths).toEqual(['/tmp/downloads/video.mp4']);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toContain('https://example.com/v');
-    // --print silences yt-dlp's own post-processing lines
-    expect(calls[0]!.some((arg) => arg.startsWith('postprocess:'))).toBe(true);
+    expect(calls[0]!.at(-1)).toBe('https://example.com/v');
   });
 
-  it('collects paths that contain the word "error"', async () => {
-    const path = '/tmp/downloads/Trial and Error.mp4';
-    const { ytDlp } = makeFakeYtDlp([
-      { exit: 'close', stdout: `[download] 100% of 1.00MiB in 00:01\n${path}` },
-    ]);
-
-    const result = await runDownload(ytDlp, ['https://example.com/v']);
-    expect(result.filepaths).toEqual([path]);
+  it('names the steps after downloading when they start', () => {
+    expect(parseReport('easy-ytdlp:step Merger started')).toEqual({
+      type: 'step',
+      label: 'Joining picture and sound…',
+    });
+    expect(parseReport('easy-ytdlp:step Merger finished')).toBeNull();
+    expect(parseReport('easy-ytdlp:step MoveFiles started')).toBeNull();
   });
 
   it('rejects with a humanized error when yt-dlp fails', async () => {
@@ -60,25 +71,19 @@ describe('runDownload', () => {
   });
 });
 
-describe('Ctrl+C during a download', () => {
-  it('stops yt-dlp and exits, leaving no signal handlers behind', async () => {
-    const before = process.listenerCount('SIGINT');
+describe('stopping a download', () => {
+  it('stops yt-dlp', async () => {
     const kill = vi.fn();
     const emitter = Object.assign(new EventEmitter(), { ytDlpProcess: { kill } });
     const ytDlp = { exec: () => emitter } as unknown as YTDlpWrapInstance;
-    const exit = vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
+    const abort = new AbortController();
 
-    const download = runDownload(ytDlp, ['https://example.com/v']);
-    const handler = process.listeners('SIGINT').at(-1) as (s: string) => void;
-    handler('SIGINT');
-
+    const download = runDownload(ytDlp, ['https://example.com/v'], { signal: abort.signal });
+    abort.abort();
     expect(kill).toHaveBeenCalledWith('SIGINT');
-    expect(exit).toHaveBeenCalledWith(130);
-    expect(process.listenerCount('SIGINT')).toBe(before);
 
     emitter.emit('close', 0);
     await download;
-    exit.mockRestore();
   });
 });
 
@@ -138,10 +143,13 @@ describe('runDownload with a partly failed playlist', () => {
       },
     ]);
 
-    const result = await runDownload(ytDlp, ['https://example.com/list']);
-
-    expect(result.filepaths).toEqual(['/out/one.mp4', '/out/three.mp4']);
-    expect(result.error).toMatch(/unavailable/);
+    const saved: string[] = [];
+    await expect(
+      runDownload(ytDlp, ['https://example.com/list'], {
+        onEvent: (event) => event.type === 'saved' && saved.push(event.path),
+      }),
+    ).rejects.toThrow(/unavailable/);
+    expect(saved).toEqual(['/out/one.mp4', '/out/three.mp4']);
   });
 });
 

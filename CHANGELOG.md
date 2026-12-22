@@ -9,6 +9,9 @@
   download. File name styles, extras and the yt-dlp command are under `m`.
 - Videos start at 1080p on that screen instead of the best quality there is,
   which for a 4K video can be many times larger. `--yes` still defaults to best.
+- Downloads have their own screen: one bar for picture and sound together, how
+  much of the total is done, the speed and time left, and which videos of a
+  playlist are finished or still to come.
 - Command-line options fill in the settings screen instead of skipping
   questions, so they can still be changed.
 - Without a terminal, for example in a script, easy-ytdlp now stops and asks for
@@ -23,6 +26,10 @@
 - The settings list the resolutions the video really has, each with its download
   size. For several links, the sizes are added up.
 - English subtitles can be picked for playlists too.
+
+### Fixed
+
+- `--output` with a relative folder now lists the files that were saved.
 
 ## 1.3.0 - 2026-12-22
 

@@ -2,25 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Answers } from '../src/types.js';
 import { makeFakeYtDlp } from './fake-yt-dlp.js';
 
-vi.mock('@clack/prompts', () => ({
-  log: {
-    warn: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
-    success: vi.fn(),
-    step: vi.fn(),
-  },
-  outro: vi.fn(),
-  confirm: vi.fn(),
-  isCancel: vi.fn(() => false),
-}));
-
 vi.mock('../src/deno.js', async (original) => ({
   ...(await original<typeof import('../src/deno.js')>()),
   offerDenoInstall: vi.fn(async () => true),
 }));
 
-const p = await import('@clack/prompts');
 const { downloadAndReport } = await import('../src/run.js');
 
 function answers(urls: string[]): Answers {
@@ -43,11 +29,19 @@ const DEAD = {
   errorMessage: 'Error code: 1\n\nStderr:\nERROR: [site] x: Video unavailable',
 };
 
-describe('downloadAndReport', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
+let printed: string[] = [];
+const output = () => printed.join('\n');
 
+beforeEach(() => {
+  printed = [];
+  for (const method of ['log', 'error'] as const) {
+    vi.spyOn(console, method).mockImplementation((text: string) => {
+      printed.push(text);
+    });
+  }
+});
+
+describe('downloadAndReport', () => {
   it('lists the saved files when one playlist entry fails', async () => {
     const { ytDlp } = makeFakeYtDlp([
       { ...DEAD, stdout: '/out/one.mp4\n/out/three.mp4' },
@@ -57,9 +51,10 @@ describe('downloadAndReport', () => {
 
     expect(ok).toBe(false);
 
-    expect(p.log.success).toHaveBeenCalledWith('Saved 2 files');
-    expect(p.log.error).toHaveBeenCalledWith(expect.stringMatching(/unavailable/));
-    expect(p.outro).toHaveBeenCalledWith('Finished with errors');
+    expect(output()).toContain('/out/one.mp4');
+    expect(output()).toContain('/out/three.mp4');
+    expect(output()).toMatch(/unavailable/);
+    expect(output()).toContain('Saved 2, but not everything.');
   });
 
   it('reports success only when every URL downloaded', async () => {
@@ -89,14 +84,14 @@ describe('downloadAndReport', () => {
 
     expect(calls).toHaveLength(3);
     expect(ok).toBe(false);
-    expect(p.outro).toHaveBeenCalledWith('Finished with errors');
+    expect(output()).toContain('Saved 1, but not everything.');
   });
 
   it('reports failure when nothing downloaded', async () => {
     const { ytDlp } = makeFakeYtDlp([DEAD]);
 
     expect(await downloadAndReport(ytDlp, answers(['https://example.com/v']))).toBe(false);
-    expect(p.outro).toHaveBeenCalledWith('Failed');
+    expect(output()).toContain('Nothing was downloaded.');
   });
 });
 

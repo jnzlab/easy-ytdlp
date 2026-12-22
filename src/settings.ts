@@ -615,6 +615,11 @@ export class SettingsForm {
     };
   }
 
+  /** What the download as a whole is called, unless it is several links. */
+  heading(): string | undefined {
+    return this.input.urls.length === 1 ? this.title().title : undefined;
+  }
+
   /** Titles of the links to download, as far as they are known. */
   titles(): Map<string, string> {
     return new Map([

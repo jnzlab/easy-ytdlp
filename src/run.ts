@@ -1,13 +1,22 @@
-import * as p from '@clack/prompts';
 import { buildFlags, wantsAllLanguages } from './builder.js';
 import { isJsRuntimeError, offerDenoInstall } from './deno.js';
-import { fetchMetadata, runDownload } from './downloader.js';
-import { availableSubtitleLangs, defaultAutoCaptions } from './media.js';
+import { fetchMetadata, runDownload, type DownloadEvent } from './downloader.js';
+import { availableSubtitleLangs, defaultAutoCaptions, describeAnswers, shortPath } from './media.js';
+import { DownloadProgress } from './progress.js';
+import { Screen, theme } from './terminal.js';
 import type { Answers } from './types.js';
-import { showSaved } from './ui.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
 
 type DownloadFailure = { url: string; message: string };
+
+export interface RunOptions {
+  /** False when nobody is there to answer questions. */
+  canPrompt?: boolean;
+  /** Titles by link, where they are known already. */
+  titles?: Map<string, string>;
+  /** What the whole download is called, e.g. a playlist's title. */
+  heading?: string;
+}
 
 /**
  * Decide what "all subtitles" means for one URL: every uploaded track, or the
@@ -18,6 +27,7 @@ async function resolveSubtitles(
   ytDlp: YTDlpWrapInstance,
   url: string,
   answers: Answers,
+  note: (text: string) => void,
 ): Promise<Answers['subtitles']> {
   const { subtitles, mode } = answers;
   if (
@@ -32,14 +42,14 @@ async function resolveSubtitles(
   try {
     const meta = await fetchMetadata(ytDlp, url);
     if (meta._type === 'playlist') {
-      p.log.warn(
-        'Fetching uploaded subtitles only. To include auto-generated ones for a playlist, name the languages, e.g. --sub-langs en.',
+      note(
+        'Only uploaded subtitles were fetched. To include auto-generated ones for a playlist, name the languages, e.g. --sub-langs en.',
       );
       return subtitles;
     }
     const { langs, automatic } = availableSubtitleLangs(meta);
     if (!automatic || langs.length === 0) return subtitles;
-    p.log.info('No uploaded subtitles — using the auto-generated ones.');
+    note('There were no uploaded subtitles, so the auto-generated ones were used.');
     return { ...subtitles, languages: defaultAutoCaptions(langs) };
   } catch {
     // The download itself reports whatever is wrong with this URL.
@@ -47,48 +57,90 @@ async function resolveSubtitles(
   }
 }
 
-/**
- * Download every URL, collecting failures instead of throwing so one bad
- * URL never hides the rest — the caller decides how to report them.
- */
-async function runDownloads(
-  ytDlp: YTDlpWrapInstance,
-  answers: Answers,
-): Promise<{ filepaths: string[]; failures: DownloadFailure[] }> {
-  const filepaths: string[] = [];
-  const failures: DownloadFailure[] = [];
+/** Download links one after another, showing progress when there is a terminal. */
+class Downloads {
+  readonly paths = new Set<string>();
+  readonly notes = new Set<string>();
 
-  for (let i = 0; i < answers.urls.length; i++) {
-    const url = answers.urls[i]!;
-    const label =
-      answers.urls.length > 1 ? `${i + 1} of ${answers.urls.length}` : undefined;
-    if (label) p.log.info(`Download ${label}`);
+  constructor(
+    private readonly ytDlp: YTDlpWrapInstance,
+    private readonly answers: Answers,
+    private readonly options: RunOptions,
+  ) {}
 
-    const subtitles = await resolveSubtitles(ytDlp, url, answers);
-    const flags = buildFlags({ ...answers, subtitles, urls: [url] });
+  /**
+   * Collects failures instead of throwing so one bad link never hides the rest.
+   */
+  async run(urls: string[]): Promise<DownloadFailure[]> {
+    const { answers, options } = this;
+    const failures: DownloadFailure[] = [];
+    const progress = new DownloadProgress({
+      urls,
+      titles: options.titles,
+      heading: options.heading,
+      details: describeAnswers(answers),
+    });
+
+    const abort = new AbortController();
+    const stop = (exitCode: number) => {
+      abort.abort();
+      this.report();
+      console.log('Stopped.');
+      process.exit(exitCode);
+    };
+    const onInterrupt = () => stop(130);
+    const onTerminate = () => stop(143);
+
+    const screen =
+      process.stdin.isTTY && process.stdout.isTTY ? new Screen() : undefined;
+    let timer: NodeJS.Timeout | undefined;
+    if (screen) {
+      screen.onStop = stop;
+      screen.show((size) => progress.view(size));
+      timer = setInterval(screen.redraw, 100);
+    } else {
+      process.once('SIGINT', onInterrupt);
+      process.once('SIGTERM', onTerminate);
+    }
+
+    const onEvent = (event: DownloadEvent) => {
+      progress.handle(event);
+      if (event.type === 'saved') this.paths.add(event.path);
+      if (event.type === 'video' && !screen) console.log(`Downloading ${event.title ?? ''}`);
+    };
 
     try {
-      const result = await runDownload(ytDlp, flags, { label, url });
-      filepaths.push(...result.filepaths);
-      if (result.error) failures.push({ url, message: result.error });
-    } catch (err) {
-      failures.push({
-        url,
-        message: err instanceof Error ? err.message : String(err),
-      });
+      for (const [i, url] of urls.entries()) {
+        progress.start(i);
+        const subtitles = await resolveSubtitles(this.ytDlp, url, answers, (text) =>
+          this.notes.add(text),
+        );
+        const flags = buildFlags({ ...answers, subtitles, urls: [url] });
+        try {
+          await runDownload(this.ytDlp, flags, { url, onEvent, signal: abort.signal });
+          progress.end(true);
+        } catch (err) {
+          progress.end(false);
+          failures.push({
+            url,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } finally {
+      clearInterval(timer);
+      screen?.close();
+      process.off('SIGINT', onInterrupt);
+      process.off('SIGTERM', onTerminate);
     }
+    return failures;
   }
 
-  return { filepaths, failures };
-}
-
-function reportSaved(filepaths: string[], answers: Answers): void {
-  if (filepaths.length > 0) {
-    showSaved(filepaths);
-    return;
+  /** List what was saved. */
+  report(): void {
+    for (const path of this.paths) console.log(`${theme.accent('✓')} ${path}`);
+    for (const note of this.notes) console.log(theme.dim(note));
   }
-  p.log.success('Done. (No filepath printed — check your output folder.)');
-  p.log.info(`Output folder: ${answers.outputDir}`);
 }
 
 /**
@@ -100,63 +152,39 @@ function reportSaved(filepaths: string[], answers: Answers): void {
 export async function downloadAndReport(
   ytDlp: YTDlpWrapInstance,
   answers: Answers,
-  options: { canPrompt?: boolean } = {},
+  options: RunOptions = {},
 ): Promise<boolean> {
-  // A retry can report a file the first attempt already saved.
-  const allPaths = new Set<string>();
-  let pending = answers.urls;
-  // Failures from the first attempt that installing Deno could not fix.
-  let unresolved = 0;
+  const downloads = new Downloads(ytDlp, answers, options);
+  const showFailure = ({ url, message }: DownloadFailure) => {
+    const name = options.titles?.get(url) ?? url;
+    console.error(`${theme.bad('✗')} ${answers.urls.length > 1 ? `${name}\n` : ''}${message}\n`);
+  };
 
-  for (let attempt = 0; ; attempt++) {
-    p.log.info(
-      attempt === 0
-        ? 'Starting download…'
-        : 'Retrying the failed downloads with Deno…',
+  let failures = await downloads.run(answers.urls);
+
+  const needRuntime = failures.filter((f) => isJsRuntimeError(f.message, f.url));
+  if (needRuntime.length > 0) {
+    failures.forEach(showFailure);
+    failures = failures.filter((f) => !needRuntime.includes(f));
+    const isInstalled = await offerDenoInstall({ canPrompt: options.canPrompt });
+    const retried = isInstalled
+      ? await downloads.run(needRuntime.map((f) => f.url))
+      : needRuntime;
+    if (isInstalled) retried.forEach(showFailure);
+    failures = [...failures, ...retried];
+  } else {
+    failures.forEach(showFailure);
+  }
+
+  downloads.report();
+  const saved = downloads.paths.size;
+  const folder = shortPath(answers.outputDir);
+  if (failures.length > 0) {
+    console.error(
+      saved > 0 ? `Saved ${saved}, but not everything. See above.` : 'Nothing was downloaded.',
     );
-
-    const { filepaths, failures } = await runDownloads(ytDlp, {
-      ...answers,
-      urls: pending,
-    });
-    for (const path of filepaths) allPaths.add(path);
-
-    if (failures.length === 0 && unresolved === 0) {
-      reportSaved([...allPaths], answers);
-      p.outro('Finished');
-      return true;
-    }
-
-    for (const failure of failures) {
-      p.log.error(
-        answers.urls.length > 1
-          ? `${failure.url}\n${failure.message}`
-          : failure.message,
-      );
-    }
-
-    const jsRuntimeFailures = failures.filter((f) =>
-      isJsRuntimeError(f.message, f.url),
-    );
-    if (
-      attempt === 0 &&
-      jsRuntimeFailures.length > 0 &&
-      (await offerDenoInstall({ canPrompt: options.canPrompt }))
-    ) {
-      pending = jsRuntimeFailures.map((f) => f.url);
-      unresolved = failures.length - jsRuntimeFailures.length;
-      continue;
-    }
-
-    if (allPaths.size > 0) {
-      // Something did download — keep those results, but say what failed.
-      reportSaved([...allPaths], answers);
-      p.log.warn('Some downloads failed — see the errors above.');
-      p.outro('Finished with errors');
-      return false;
-    }
-
-    p.outro('Failed');
     return false;
   }
+  if (saved !== 1) console.log(saved ? `Saved ${saved} files to ${folder}` : `Saved to ${folder}`);
+  return true;
 }

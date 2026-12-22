@@ -1,3 +1,4 @@
+import { fullPath } from './media.js';
 import type {
   Answers,
   AudioFormat,
@@ -133,7 +134,8 @@ export function presetsFromOptions(options: CliOptions): Presets {
     subtitleLanguages: parseLanguages(options.subLangs),
     autoSubtitles: options.autoSubs,
     playlist: parsePlaylist(options),
-    outputDir: options.output,
+    // Absolute, so that yt-dlp reports where it saved each file.
+    outputDir: options.output && fullPath(options.output),
     filenamePreset: pick(
       options.filename,
       ['title', 'title-channel', 'title-date'],

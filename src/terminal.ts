@@ -282,3 +282,7 @@ export function header(
 export function hints(pairs: [string, string][], t: Theme = theme): string {
   return pairs.map(([key, what]) => `${t.bold(key)} ${t.dim(what)}`).join('   ');
 }
+
+export function printError(err: unknown): void {
+  console.error(`${theme.bad('✗')} ${err instanceof Error ? err.message : String(err)}`);
+}

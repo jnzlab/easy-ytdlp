@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  parsePostprocessLine,
-  parseProgressLine,
-  progressFlags,
-} from '../src/downloader.js';
+import { progressFlags } from '../src/downloader.js';
 import { needsFfmpeg } from '../src/ffmpeg.js';
 import { describeAnswers, formatDuration } from '../src/media.js';
 import type { Answers } from '../src/types.js';
@@ -144,83 +140,5 @@ describe('youtubeCompatFlags', () => {
     } else {
       expect(resolved.path).toBeTruthy();
     }
-  });
-});
-
-describe('parseProgressLine', () => {
-  it('parses live progress with ETA', () => {
-    const p = parseProgressLine(
-      '[download]  45.2% of  123.45MiB at    2.50MiB/s ETA 00:30',
-    );
-    expect(p).toEqual({
-      percent: 45.2,
-      totalSize: '123.45MiB',
-      currentSpeed: '2.50MiB/s',
-      eta: '00:30',
-    });
-  });
-
-  it('parses the padded size estimate of fragmented downloads', () => {
-    // Regression: `~  10.00MiB` did not match, so the bar never moved for HLS
-    // and DASH streams.
-    expect(
-      parseProgressLine(
-        '[download]  12.3% of ~  10.00MiB at    1.23MiB/s ETA 00:07 (frag 3/40)',
-      ),
-    ).toEqual({
-      percent: 12.3,
-      totalSize: '10.00MiB',
-      currentSpeed: '1.23MiB/s',
-      eta: '00:07',
-    });
-    expect(
-      parseProgressLine(
-        '[download]   0.0% of ~   1.00KiB at  Unknown B/s ETA Unknown (frag 0/40)',
-      )?.percent,
-    ).toBe(0);
-  });
-
-  it('ignores completion summaries without ETA (would freeze bar at 100%)', () => {
-    expect(
-      parseProgressLine(
-        '[download] 100% of 50.00MiB in 00:05 at 10.00MiB/s',
-      ),
-    ).toBeNull();
-  });
-
-  it('ignores destination lines', () => {
-    expect(
-      parseProgressLine(
-        '[download] Destination: /home/jameel/Downloads/video.f313.mp4',
-      ),
-    ).toBeNull();
-  });
-
-  it('strips ansi before parsing', () => {
-    const p = parseProgressLine(
-      '[download] \u001b[0;94m 12.0%\u001b[0m of 10.00MiB at 1.00MiB/s ETA 00:08',
-    );
-    expect(p?.percent).toBe(12);
-    expect(p?.eta).toBe('00:08');
-  });
-});
-
-describe('parsePostprocessLine', () => {
-  it('maps merger / embed events to status labels', () => {
-    expect(parsePostprocessLine('[Merger] Merging formats into "x.mkv"')).toBe(
-      'Merging video + audio…',
-    );
-    expect(parsePostprocessLine('[EmbedThumbnail] Embedding…')).toBe(
-      'Embedding thumbnail…',
-    );
-  });
-
-  it('labels a step when it starts, not when it finishes', () => {
-    expect(parsePostprocessLine('[Merger] started')).toBe('Merging video + audio…');
-    expect(parsePostprocessLine('[Merger] finished')).toBeNull();
-  });
-
-  it('returns null for unrelated lines', () => {
-    expect(parsePostprocessLine('[youtube] Downloading webpage')).toBeNull();
   });
 });
