@@ -76,7 +76,7 @@ Guided choices for:
 - Video (+ audio), audio-only, video-only, subtitles-only, thumbnail-only
 - The resolutions a video really has, each with its download size; quality caps (`-S res:…`) for playlists
 - Containers, audio formats, subtitle languages / embed vs file
-- Playlist: this video, whole playlist, or index range
+- Playlist: this video, the whole playlist, videos you tick off a list, or a range
 - Output folder + plain-English filename templates
 - Embed thumbnail / metadata, SponsorBlock remove
 

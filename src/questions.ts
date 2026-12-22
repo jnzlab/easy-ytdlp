@@ -578,7 +578,7 @@ export async function askQuestions(
     const q = await p.select({
       message:
         videos.length > 1 && sizes.some((size) => size != null)
-          ? `Video quality? (sizes are for all ${videos.length} videos)`
+          ? `Video quality? (total size of ${videos.length} videos)`
           : 'Video quality?',
       options:
         resolutions.length > 0
