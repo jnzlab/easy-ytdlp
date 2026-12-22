@@ -33,6 +33,7 @@
 - Error explanations match the actual problem: "geo" in a title is not a region
   block, a 403 from another site is not blamed on YouTube, and ffmpeg is only
   called missing when it is. Errors are no longer printed twice.
+- Files with "error" in their name or folder are listed after downloading.
 
 ## 1.2.2 - 2026-12-04
 

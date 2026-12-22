@@ -23,6 +23,16 @@ describe('runDownload', () => {
     expect(calls[0]!.some((arg) => arg.startsWith('postprocess:'))).toBe(true);
   });
 
+  it('collects paths that contain the word "error"', async () => {
+    const path = '/tmp/downloads/Trial and Error.mp4';
+    const { ytDlp } = makeFakeYtDlp([
+      { exit: 'close', stdout: `[download] 100% of 1.00MiB in 00:01\n${path}` },
+    ]);
+
+    const result = await runDownload(ytDlp, ['https://example.com/v']);
+    expect(result.filepaths).toEqual([path]);
+  });
+
   it('rejects with a humanized error when yt-dlp fails', async () => {
     const { ytDlp } = makeFakeYtDlp([
       {

@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import cliProgress from 'cli-progress';
 import type { VideoMeta } from './types.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
@@ -429,13 +430,9 @@ export async function runDownload(
 
           handleLine(trimmed);
 
-          if (
-            !trimmed.startsWith('[') &&
-            (trimmed.includes('/') || trimmed.includes('\\')) &&
-            !trimmed.toLowerCase().includes('error')
-          ) {
-            filepaths.push(trimmed);
-          }
+          // `--print after_move:filepath` prints absolute paths; every other
+          // line starts with a "[tag]".
+          if (isAbsolute(trimmed)) filepaths.push(trimmed);
         }
       });
     }
