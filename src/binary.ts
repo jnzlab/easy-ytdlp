@@ -169,14 +169,6 @@ export async function ensureBinary(
     return binPath;
   }
 
-  if (force && (await exists(binPath))) {
-    try {
-      await unlink(binPath);
-    } catch {
-      // ignore
-    }
-  }
-
   const asset = releaseAssetName();
   onStatus?.(`Downloading ${asset} (one-time setup)…`);
 
@@ -187,7 +179,8 @@ export async function ensureBinary(
     }
     await downloadReleaseAsset(asset, tmpPath);
     await chmod(tmpPath, 0o755);
-    // Atomic-ish replace
+    // Replaces any existing binary only now that the new one is complete, so a
+    // failed update leaves the old one working.
     const { rename } = await import('node:fs/promises');
     await rename(tmpPath, binPath);
   } catch (err) {
