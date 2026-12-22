@@ -3,31 +3,20 @@ import * as p from '@clack/prompts';
 import { readFileSync } from 'node:fs';
 import { createYtDlp, updateBinary } from './binary.js';
 import { buildFlags, formatCommand } from './builder.js';
-import { fetchMetadata, runDownload } from './downloader.js';
+import { fetchMetadata, progressFlags } from './downloader.js';
 import { ensureFfmpegIfNeeded } from './ffmpeg.js';
 import {
   askQuestions,
-  defaultPlaylistKind,
   promptUrls,
   formatDuration,
   summarizeAnswers,
 } from './questions.js';
-import type {
-  Answers,
-  AudioFormat,
-  AudioQuality,
-  ContainerPref,
-  FilenamePreset,
-  MediaMode,
-  PlaylistMode,
-  SubtitleMode,
-  VideoMeta,
-  VideoQuality,
-} from './types.js';
-import { showCommand, showSaved, showNote } from './ui.js';
+import { answersFromOptions, OptionError, type CliOptions } from './options.js';
+import { downloadAndReport } from './run.js';
+import type { Answers, VideoMeta } from './types.js';
+import { showCommand, showNote } from './ui.js';
 import { isJsRuntimeError, offerDenoInstall } from './deno.js';
 import { youtubeCompatFlags } from './youtube-compat.js';
-import { progressFlags } from './downloader.js';
 
 /** Read the version from package.json so it can never drift from npm. */
 function readCliVersion(): string {
@@ -43,153 +32,8 @@ function readCliVersion(): string {
 
 const CLI_VERSION = readCliVersion();
 
-type CliOptions = {
-  showCommand?: boolean;
-  batchFile?: string;
-  yes?: boolean;
-  mode?: string;
-  quality?: string;
-  container?: string;
-  audioFormat?: string;
-  audioQuality?: string;
-  output?: string;
-  filename?: string;
-  subs?: string;
-  subLangs?: string;
-  autoSubs?: boolean;
-  playlist?: string;
-  playlistRange?: string;
-  embedThumbnail?: boolean;
-  embedMetadata?: boolean;
-  sponsorblock?: boolean;
-};
-
-function fail(message: string): never {
-  p.log.error(message);
-  process.exit(1);
-}
-
-function pick<T extends string>(value: string | undefined, allowed: readonly T[], name: string, fallback: T): T {
-  if (value == null) return fallback;
-  if ((allowed as readonly string[]).includes(value)) return value as T;
-  fail(`Invalid ${name}: ${value}. Expected one of: ${allowed.join(', ')}`);
-}
-
-function parseQuality(value: string | undefined): VideoQuality {
-  if (!value || value === 'best') return 'best';
-  if (value === '1080' || value === '720' || value === '480') return value;
-  const height = Number(value.replace(/p$/i, ''));
-  if (Number.isInteger(height) && height > 0) return { height };
-  fail(`Invalid quality: ${value}. Use best, 1080, 720, 480, or a height like 1440.`);
-}
-
-function parsePlaylist(options: CliOptions, urls: string[]): PlaylistMode {
-  const kind = pick(
-    options.playlist,
-    ['single', 'all', 'range'] as const,
-    'playlist',
-    defaultPlaylistKind(urls),
-  );
-  if (kind !== 'range') return { kind };
-
-  if (!options.playlistRange) {
-    fail('--playlist range requires --playlist-range <start:stop>');
-  }
-  const [startRaw, stopRaw] = options.playlistRange.split(':');
-  const start = Number(startRaw);
-  const stop = Number(stopRaw);
-  if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(stop) ||
-    start < 1 ||
-    stop < start
-  ) {
-    fail('Invalid --playlist-range. Use a 1-based inclusive range like 2:5.');
-  }
-  return { kind: 'range', start, stop };
-}
-
-function parseLanguages(value: string | undefined): string[] {
-  return value
-    ? value
-        .split(',')
-        .map((lang) => lang.trim())
-        .filter(Boolean)
-    : [];
-}
-
 function compactTitle(title: string, max = 72): string {
   return title.length > max ? `${title.slice(0, max - 1)}…` : title;
-}
-
-function answersFromOptions(urls: string[], options: CliOptions): Answers {
-  const mode = pick(
-    options.mode,
-    ['video', 'audio', 'video-only', 'subs-only', 'thumbnail-only'] as const,
-    'mode',
-    'video',
-  ) as MediaMode;
-  const subtitlesMode = pick(
-    options.subs,
-    ['none', 'embed', 'write', 'both'] as const,
-    'subs',
-    mode === 'subs-only' ? 'write' : 'none',
-  ) as SubtitleMode;
-
-  return {
-    urls,
-    mode,
-    videoQuality:
-      mode === 'video' || mode === 'video-only'
-        ? parseQuality(options.quality)
-        : undefined,
-    container:
-      mode === 'video' || mode === 'video-only'
-        ? (pick(
-            options.container,
-            ['best', 'mp4', 'mkv', 'webm'] as const,
-            'container',
-            'best',
-          ) as ContainerPref)
-        : undefined,
-    audioFormat:
-      mode === 'audio'
-        ? (pick(
-            options.audioFormat,
-            ['best', 'mp3', 'm4a', 'opus', 'flac', 'wav'] as const,
-            'audio-format',
-            'best',
-          ) as AudioFormat)
-        : undefined,
-    audioQuality:
-      mode === 'audio'
-        ? (pick(
-            options.audioQuality,
-            ['best', 'good'] as const,
-            'audio-quality',
-            'best',
-          ) as AudioQuality)
-        : undefined,
-    subtitles: {
-      mode: subtitlesMode,
-      languages: parseLanguages(options.subLangs),
-      // A requested language often exists only as an auto-caption, so accept
-      // those by default; yt-dlp still prefers a manual track when there is one.
-      includeAutoGenerated: subtitlesMode !== 'none' && options.autoSubs !== false,
-    },
-    playlist: parsePlaylist(options, urls),
-    outputDir: options.output ?? process.cwd(),
-    filenamePreset: pick(
-      options.filename,
-      ['title', 'title-channel', 'title-date'] as const,
-      'filename',
-      'title',
-    ) as FilenamePreset,
-    embedThumbnail: Boolean(options.embedThumbnail),
-    embedMetadata: Boolean(options.embedMetadata),
-    sponsorBlock: Boolean(options.sponsorblock),
-    showCommand: Boolean(options.showCommand),
-  };
 }
 
 function displayFlagsForAnswers(answers: Answers): string[] {
@@ -242,41 +86,6 @@ async function gateOnFfmpeg(
     p.cancel('Cancelled.');
     process.exit(0);
   }
-}
-
-type DownloadFailure = { url: string; message: string };
-
-/**
- * Download every URL, collecting failures instead of throwing so one bad
- * URL never hides the rest — the caller decides how to report them.
- */
-async function runDownloads(
-  ytDlp: Awaited<ReturnType<typeof createYtDlp>>,
-  answers: Answers,
-): Promise<{ filepaths: string[]; failures: DownloadFailure[] }> {
-  const filepaths: string[] = [];
-  const failures: DownloadFailure[] = [];
-
-  for (let i = 0; i < answers.urls.length; i++) {
-    const url = answers.urls[i]!;
-    const label =
-      answers.urls.length > 1 ? `${i + 1} of ${answers.urls.length}` : undefined;
-    const flags = buildFlags({ ...answers, urls: [url] });
-
-    if (label) p.log.info(`Download ${label}`);
-
-    try {
-      const result = await runDownload(ytDlp, flags, { label });
-      filepaths.push(...result.filepaths);
-    } catch (err) {
-      failures.push({
-        url,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
-  return { filepaths, failures };
 }
 
 type VideoInfo = {
@@ -360,80 +169,6 @@ async function gatherMetadata(
   }
 }
 
-function reportSaved(filepaths: string[], answers: Answers): void {
-  if (filepaths.length > 0) {
-    showSaved(filepaths);
-    return;
-  }
-  p.log.success('Done. (No filepath printed — check your output folder.)');
-  p.log.info(`Output folder: ${answers.outputDir}`);
-}
-
-/**
- * Download, report results, and exit non-zero when nothing downloaded.
- * Failures caused by a missing JS runtime get one offer to install Deno,
- * followed by a retry of just those URLs.
- */
-async function downloadAndReport(
-  ytDlp: Awaited<ReturnType<typeof createYtDlp>>,
-  answers: Answers,
-  options: { canPrompt?: boolean } = {},
-): Promise<void> {
-  const allPaths: string[] = [];
-  let pending = answers.urls;
-
-  for (let attempt = 0; ; attempt++) {
-    p.log.info(
-      attempt === 0
-        ? 'Starting download…'
-        : 'Retrying the failed downloads with Deno…',
-    );
-
-    const { filepaths, failures } = await runDownloads(ytDlp, {
-      ...answers,
-      urls: pending,
-    });
-    allPaths.push(...filepaths);
-
-    if (failures.length === 0) {
-      reportSaved(allPaths, answers);
-      p.outro('Finished');
-      return;
-    }
-
-    for (const failure of failures) {
-      p.log.error(
-        answers.urls.length > 1
-          ? `${failure.url}\n${failure.message}`
-          : failure.message,
-      );
-    }
-
-    const jsRuntimeFailures = failures.filter((f) =>
-      isJsRuntimeError(f.message),
-    );
-    if (
-      attempt === 0 &&
-      jsRuntimeFailures.length > 0 &&
-      (await offerDenoInstall({ canPrompt: options.canPrompt }))
-    ) {
-      pending = jsRuntimeFailures.map((f) => f.url);
-      continue;
-    }
-
-    if (allPaths.length > 0) {
-      // Some URLs did download — keep those results, but say what failed.
-      reportSaved(allPaths, answers);
-      p.log.warn(`${failures.length} download(s) failed.`);
-      p.outro('Finished with errors');
-      return;
-    }
-
-    p.outro('Failed');
-    process.exit(1);
-  }
-}
-
 async function runWizard(urlsArg?: string[], opts: CliOptions = {}) {
   p.intro('easy-ytdlp');
 
@@ -462,7 +197,9 @@ async function runWizard(urlsArg?: string[], opts: CliOptions = {}) {
       showCommandForAnswers(answers);
     }
     await gateOnFfmpeg(answers, { canPrompt: false });
-    await downloadAndReport(ytDlp, answers, { canPrompt: false });
+    if (!(await downloadAndReport(ytDlp, answers, { canPrompt: false }))) {
+      process.exit(1);
+    }
     return;
   }
 
@@ -511,7 +248,7 @@ async function runWizard(urlsArg?: string[], opts: CliOptions = {}) {
   }
 
   await gateOnFfmpeg(answers);
-  await downloadAndReport(ytDlp, answers);
+  if (!(await downloadAndReport(ytDlp, answers))) process.exit(1);
 }
 
 async function runUpdateBinary() {
@@ -586,7 +323,7 @@ program
       allUrls = [...allUrls, ...fileUrls];
     }
     if (options.yes && allUrls.length === 0) {
-      fail('--yes requires at least one URL or --batch-file.');
+      throw new OptionError('--yes requires at least one URL or --batch-file.');
     }
     await runWizard(allUrls.length > 0 ? allUrls : undefined, {
       ...options,
@@ -601,6 +338,6 @@ program
   });
 
 program.parseAsync(process.argv).catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  p.log.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });
