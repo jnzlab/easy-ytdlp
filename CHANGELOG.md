@@ -35,6 +35,8 @@
   called missing when it is. Errors are no longer printed twice.
 - Files with "error" in their name or folder are listed after downloading.
 - Pressing Ctrl+C during a download brings the terminal cursor back.
+- First-run setup and `update-binary` give up after 30 seconds without data
+  instead of hanging on a stalled connection.
 
 ## 1.2.2 - 2026-12-04
 

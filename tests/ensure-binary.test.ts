@@ -15,7 +15,6 @@ vi.mock('node:https', () => ({
   request: () => {
     const req = new EventEmitter();
     return Object.assign(req, {
-      setTimeout: () => req,
       end: () => queueMicrotask(() => req.emit('error', new Error('offline'))),
     });
   },

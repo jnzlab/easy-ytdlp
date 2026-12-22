@@ -94,19 +94,34 @@ function friendlyBinaryError(err: unknown): Error {
   );
 }
 
-function getOnce(url: string): Promise<IncomingMessage> {
+/** Give up after this long without any data, so a stall can't hang setup. */
+const IDLE_TIMEOUT_MS = 30_000;
+
+function getOnce(url: string, idleTimeoutMs: number): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const lib = url.startsWith('http:') ? httpRequest : httpsRequest;
+    let response: IncomingMessage | undefined;
     const req = lib(
       url,
       {
+        // As an option (not req.setTimeout) this covers connecting as well.
+        timeout: idleTimeoutMs,
         headers: {
           'User-Agent': 'easy-ytdlp',
           Accept: '*/*',
         },
       },
-      (res) => resolve(res),
+      (res) => {
+        response = res;
+        resolve(res);
+      },
     );
+    req.on('timeout', () => {
+      const seconds = Math.round(idleTimeoutMs / 1000);
+      const err = new Error(`Connection timed out (no data for ${seconds}s)`);
+      // Once the body is streaming, the error has to surface there.
+      (response ?? req).destroy(err);
+    });
     req.on('error', reject);
     req.end();
   });
@@ -120,12 +135,19 @@ export async function downloadReleaseAsset(
   asset: string,
   destPath: string,
 ): Promise<void> {
-  const startUrl = `${RELEASE_BASE}/${asset}`;
+  await downloadFile(`${RELEASE_BASE}/${asset}`, destPath);
+}
+
+export async function downloadFile(
+  startUrl: string,
+  destPath: string,
+  idleTimeoutMs = IDLE_TIMEOUT_MS,
+): Promise<void> {
   let url: string | undefined = startUrl;
   let redirects = 0;
 
   while (url) {
-    const res = await getOnce(url);
+    const res = await getOnce(url, idleTimeoutMs);
     const status = res.statusCode ?? 0;
 
     if (status >= 300 && status < 400 && res.headers.location) {
@@ -134,7 +156,7 @@ export async function downloadReleaseAsset(
       url = next.startsWith('http') ? next : new URL(next, url).href;
       redirects += 1;
       if (redirects > 10) {
-        throw new Error(`Too many redirects downloading ${asset}`);
+        throw new Error(`Too many redirects downloading ${startUrl}`);
       }
       continue;
     }
@@ -150,7 +172,7 @@ export async function downloadReleaseAsset(
     return;
   }
 
-  throw new Error(`Download failed: no URL for ${asset}`);
+  throw new Error(`Download failed: no URL for ${startUrl}`);
 }
 
 /**
