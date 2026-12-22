@@ -20,6 +20,7 @@ export type YTDlpWrapInstance = {
     ytDlpProcess?: {
       stdout?: NodeJS.ReadableStream;
       stderr?: NodeJS.ReadableStream;
+      kill?(signal?: NodeJS.Signals): boolean;
     };
   };
   execPromise(args: string[]): Promise<string>;

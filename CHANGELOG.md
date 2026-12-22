@@ -34,6 +34,7 @@
   block, a 403 from another site is not blamed on YouTube, and ffmpeg is only
   called missing when it is. Errors are no longer printed twice.
 - Files with "error" in their name or folder are listed after downloading.
+- Pressing Ctrl+C during a download brings the terminal cursor back.
 
 ## 1.2.2 - 2026-12-04
 

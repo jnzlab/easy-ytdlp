@@ -404,6 +404,21 @@ export async function runDownload(
 
     const proc = emitter.ytDlpProcess;
 
+    // The bar hides the cursor, so Ctrl+C has to bring it back before exiting.
+    const onSignal = (signal: NodeJS.Signals) => {
+      stopBar();
+      proc?.kill?.(signal);
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    };
+    const stopBar = () => {
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+      bar.stop();
+      console.error();
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+
     if (proc?.stderr) {
       let errBuf = '';
       proc.stderr.on('data', (chunk: Buffer | string) => {
@@ -438,26 +453,20 @@ export async function runDownload(
     }
 
     emitter.on('error', (err) => {
-      if (barStarted) {
-        bar.stop();
-        console.error();
-      }
+      stopBar();
       const combined = [err.message, lastError].filter(Boolean).join('\n');
       fail(combined);
     });
 
     emitter.on('close', (code) => {
-      if (barStarted) {
-        if (code === 0 || code === null) {
-          bar.update(100, {
-            phase: 'Done',
-            dl_speed: 'done',
-            dl_eta: '0s',
-          });
-        }
-        bar.stop();
-        console.error();
+      if (code === 0 || code === null) {
+        bar.update(100, {
+          phase: 'Done',
+          dl_speed: 'done',
+          dl_eta: '0s',
+        });
       }
+      stopBar();
       if (code !== 0 && code !== null) {
         fail(lastError || `yt-dlp exited with code ${code}`);
         return;

@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
 import {
   fetchMetadata,
   runDownload,
 } from '../src/downloader.js';
+import type { YTDlpWrapInstance } from '../src/yt-dlp-wrap.js';
 import { makeFakeYtDlp } from './fake-yt-dlp.js';
 
 describe('runDownload', () => {
@@ -55,6 +57,28 @@ describe('runDownload', () => {
     await expect(
       runDownload(ytDlp, ['https://example.com/v']),
     ).rejects.toThrow(/not supported/);
+  });
+});
+
+describe('Ctrl+C during a download', () => {
+  it('stops yt-dlp and exits, leaving no signal handlers behind', async () => {
+    const before = process.listenerCount('SIGINT');
+    const kill = vi.fn();
+    const emitter = Object.assign(new EventEmitter(), { ytDlpProcess: { kill } });
+    const ytDlp = { exec: () => emitter } as unknown as YTDlpWrapInstance;
+    const exit = vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
+
+    const download = runDownload(ytDlp, ['https://example.com/v']);
+    const handler = process.listeners('SIGINT').at(-1) as (s: string) => void;
+    handler('SIGINT');
+
+    expect(kill).toHaveBeenCalledWith('SIGINT');
+    expect(exit).toHaveBeenCalledWith(130);
+    expect(process.listenerCount('SIGINT')).toBe(before);
+
+    emitter.emit('close', 0);
+    await download;
+    exit.mockRestore();
   });
 });
 
