@@ -30,6 +30,8 @@
 ### Fixed
 
 - `--output` with a relative folder now lists the files that were saved.
+- A link to a removed or private video says so right away, instead of showing a
+  made-up title and failing at the download.
 
 ## 1.3.0 - 2026-12-22
 

@@ -154,7 +154,7 @@ function humanizeError(raw: string, url = ''): string {
     return `That URL is not supported or could not be parsed.\n\nyt-dlp said: ${said}`;
   }
 
-  if (lower.includes('video unavailable') || lower.includes('has been removed')) {
+  if (/video (?:is )?unavailable|has been removed/.test(lower)) {
     return `This video is unavailable.\n\nyt-dlp said: ${said}`;
   }
 
@@ -202,11 +202,17 @@ export async function fetchMetadata(
   options: { wholePlaylist?: boolean } = {},
 ): Promise<VideoMeta> {
   try {
-    const meta = JSON.parse(
-      await ytDlp.execPromise(metadataArgs(url, options.wholePlaylist ?? false)),
-    ) as VideoMeta | null;
+    const args = metadataArgs(url, options.wholePlaylist ?? false);
+    const meta = JSON.parse(await ytDlp.execPromise(args)) as VideoMeta | null;
     if (!meta) throw new Error('yt-dlp returned no information for this URL.');
-    if (meta._type !== 'playlist') return meta;
+    if (meta._type !== 'playlist') {
+      // A removed or private video still gets a made-up title when missing
+      // formats are ignored. Asking strictly fails with the actual reason.
+      if (meta.formats?.length === 0) {
+        await ytDlp.execPromise(args.filter((arg) => arg !== '--ignore-no-formats-error'));
+      }
+      return meta;
+    }
 
     const entries = meta.entries ?? [];
     const nested = entries.some((entry) => entry.entries);

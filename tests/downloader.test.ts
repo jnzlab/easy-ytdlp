@@ -187,6 +187,18 @@ describe('fetchMetadata', () => {
     expect(calls[0]!.at(-1)).toMatch(/^https:/);
   });
 
+  it('gives the reason when there is no video behind the link', async () => {
+    const { ytDlp, calls } = makeFakeYtDlp([
+      { exit: 'close', meta: { title: 'youtube video #x', formats: [] } },
+      { exit: 'error', errorMessage: 'ERROR: [youtube] x: This video is unavailable' },
+    ]);
+
+    await expect(fetchMetadata(ytDlp, 'https://youtu.be/x')).rejects.toThrow(
+      /^This video is unavailable/,
+    );
+    expect(calls[1]).not.toContain('--ignore-no-formats-error');
+  });
+
   it('describes a playlist from any site without extracting every entry', async () => {
     // Regression: only YouTube `list=` links were recognized, so a feed or
     // channel was fetched in full and shown as "Unknown title".
