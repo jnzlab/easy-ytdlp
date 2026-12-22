@@ -16,16 +16,16 @@ function audioQualityValue(q: AudioQuality | undefined): string {
   return q === 'good' ? '5' : '0';
 }
 
-function videoQualityFlags(quality: VideoQuality | undefined): string[] {
-  if (!quality || quality === 'best') {
-    return ['-f', 'bv*+ba/b'];
-  }
-  if (typeof quality === 'object' && 'height' in quality) {
-    const h = quality.height;
-    return ['-f', `bv*[height=${h}]+ba/b`];
-  }
-  // Cap at resolution via -S res:XXXX (README Sorting Formats)
-  return ['-S', `res:${quality}`, '-f', 'bv*+ba/b'];
+/**
+ * Cap at a resolution with `-S res:N` (yt-dlp README, "Sorting Formats"): the
+ * best format up to N, or the closest one above it. An exact `[height=N]`
+ * filter would fall through to the low-quality pre-merged format whenever a
+ * video doesn't offer exactly N.
+ */
+function resolutionCap(quality: VideoQuality | undefined): string[] {
+  if (!quality || quality === 'best') return [];
+  const res = typeof quality === 'object' ? quality.height : quality;
+  return ['-S', `res:${res}`];
 }
 
 function subtitleLangs(subtitles: Answers['subtitles']): string {
@@ -58,25 +58,12 @@ export function buildFlags(answers: Answers): string[] {
 
   switch (answers.mode) {
     case 'video':
-      flags.push(...videoQualityFlags(answers.videoQuality));
+      flags.push(...resolutionCap(answers.videoQuality), '-f', 'bv*+ba/b');
       flags.push(...containerFlags(answers.container));
       break;
 
     case 'video-only':
-      if (
-        answers.videoQuality &&
-        answers.videoQuality !== 'best' &&
-        typeof answers.videoQuality !== 'object'
-      ) {
-        flags.push('-S', `res:${answers.videoQuality}`, '-f', 'bv');
-      } else if (
-        typeof answers.videoQuality === 'object' &&
-        answers.videoQuality?.height
-      ) {
-        flags.push('-f', `bv[height=${answers.videoQuality.height}]`);
-      } else {
-        flags.push('-f', 'bv');
-      }
+      flags.push(...resolutionCap(answers.videoQuality), '-f', 'bv');
       flags.push(...containerFlags(answers.container));
       break;
 

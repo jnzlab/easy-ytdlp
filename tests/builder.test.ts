@@ -42,9 +42,14 @@ describe('buildFlags', () => {
     expect(flags).toContain('bv*+ba/b');
   });
 
-  it('maps specific height from metadata', () => {
-    const flags = buildFlags(base({ videoQuality: { height: 1440 } }));
-    expect(flags).toContain('bv*[height=1440]+ba/b');
+  it('caps at a custom height instead of requiring it exactly', () => {
+    // Regression: `[height=1440]` fell through to the 360p pre-merged format
+    // on any video without a 1440p stream.
+    for (const mode of ['video', 'video-only'] as const) {
+      const flags = buildFlags(base({ mode, videoQuality: { height: 1440 } }));
+      expect(flags[flags.indexOf('-S') + 1]).toBe('res:1440');
+      expect(flags.join(' ')).not.toContain('height=');
+    }
   });
 
   it('maps container preference', () => {

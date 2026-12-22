@@ -54,15 +54,18 @@ export function formatDuration(seconds?: number): string {
   return `${s}s`;
 }
 
-/** Unique heights from formats that have video. */
+/**
+ * Unique resolutions from formats that have video. Uses the smaller dimension,
+ * as yt-dlp's `res` sort does, so a vertical 1080x1920 video is 1080p.
+ */
 export function availableResolutions(meta: VideoMeta): number[] {
-  const heights = new Set<number>();
+  const resolutions = new Set<number>();
   for (const f of meta.formats ?? []) {
     if (f.height && f.vcodec && f.vcodec !== 'none') {
-      heights.add(f.height);
+      resolutions.add(Math.min(f.height, f.width ?? f.height));
     }
   }
-  return [...heights].sort((a, b) => b - a);
+  return [...resolutions].sort((a, b) => b - a);
 }
 
 export interface SubtitleChoices {
@@ -230,8 +233,7 @@ export function playlistLabel(playlist: PlaylistMode): string {
 
 export function videoQualityLabel(quality?: VideoQuality): string {
   if (!quality || quality === 'best') return 'Best available';
-  if (typeof quality === 'object') return `${quality.height}p`;
-  return `Up to ${quality}p`;
+  return `Up to ${typeof quality === 'object' ? quality.height : quality}p`;
 }
 
 export function summarizeAnswers(answers: Answers, sourceCount = answers.urls.length): string {
@@ -352,7 +354,7 @@ export async function askQuestions(
         message: 'Available resolutions',
         options: resolutions.map((h) => ({
           value: String(h),
-          label: `${h}p`,
+          label: `Up to ${h}p`,
         })),
       });
       exitOnCancel(picked);

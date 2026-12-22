@@ -13,6 +13,9 @@
   title and video count of those links and asks how much to download.
 - Without `--playlist`, each link is followed on its own terms, so a playlist
   link and a video link can be mixed in one run.
+- A custom `--quality` height (and "Choose from available resolutions") is now
+  a cap, like 1080/720/480. It used to require that exact height, and dropped
+  to 360p or failed when a video did not have it.
 
 ## 1.2.2 - 2026-12-04
 

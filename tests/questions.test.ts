@@ -1,9 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import {
+  availableResolutions,
   availableSubtitleLangs,
   isPlaylistUrl,
 } from '../src/questions.js';
 import type { VideoMeta } from '../src/types.js';
+
+describe('availableResolutions', () => {
+  it('lists each resolution once, best first, ignoring audio', () => {
+    expect(
+      availableResolutions({
+        formats: [
+          { width: 1280, height: 720, vcodec: 'vp9' },
+          { width: 1920, height: 1080, vcodec: 'vp9' },
+          { width: 1920, height: 1080, vcodec: 'av01' },
+          { vcodec: 'none', acodec: 'opus' },
+        ],
+      }),
+    ).toEqual([1080, 720]);
+  });
+
+  it('names vertical videos by their short side, like yt-dlp', () => {
+    expect(
+      availableResolutions({
+        formats: [{ width: 1080, height: 1920, vcodec: 'vp9' }],
+      }),
+    ).toEqual([1080]);
+  });
+});
 
 describe('availableSubtitleLangs', () => {
   it('prefers manual subtitle tracks and reports them as manual', () => {
