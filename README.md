@@ -33,6 +33,8 @@ Batch files may include blank lines and comments that start with `#`.
 When multiple URLs are provided, easy-ytdlp fetches metadata for each URL, then asks one set of questions using the first URL with valid metadata as the prompt context.
 The default wizard keeps common downloads short. For a playlist link it also asks how much of the playlist to download, defaulting to the whole playlist (or to just the video, for a video link that happens to be part of a playlist). Choose advanced options to customize subtitles, filename presets, containers, and embeds.
 
+Options such as `--mode audio` or `--output ~/Music` work here too: the wizard skips the questions they answer.
+
 ### Non-interactive options
 
 Use `--yes` to skip prompts and run with defaults plus any flags you provide:

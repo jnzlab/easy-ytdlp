@@ -37,6 +37,8 @@
 - Pressing Ctrl+C during a download brings the terminal cursor back.
 - First-run setup and `update-binary` give up after 30 seconds without data
   instead of hanging on a stalled connection.
+- Options such as `--mode`, `--quality` and `--output` work without `--yes`.
+  The wizard skips the questions they answer; it used to ignore them all.
 
 ## 1.2.2 - 2026-12-04
 

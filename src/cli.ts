@@ -11,7 +11,12 @@ import {
   formatDuration,
   summarizeAnswers,
 } from './questions.js';
-import { answersFromOptions, OptionError, type CliOptions } from './options.js';
+import {
+  answersFromOptions,
+  OptionError,
+  presetsFromOptions,
+  type CliOptions,
+} from './options.js';
 import { downloadAndReport } from './run.js';
 import type { Answers, VideoMeta } from './types.js';
 import { showCommand, showNote } from './ui.js';
@@ -175,6 +180,9 @@ async function gatherMetadata(
 async function runWizard(urlsArg?: string[], opts: CliOptions = {}) {
   p.intro('easy-ytdlp');
 
+  // Reject bad options before downloading or asking anything.
+  let given = presetsFromOptions(opts);
+
   const spinner = p.spinner();
   spinner.start('Preparing yt-dlp binary…');
   let ytDlp;
@@ -236,7 +244,7 @@ async function runWizard(urlsArg?: string[], opts: CliOptions = {}) {
 
   let answers: Answers;
   while (true) {
-    answers = await askQuestions(primary.url, primary.meta);
+    answers = await askQuestions(primary.url, primary.meta, given);
     // Use all user-provided URLs, not just the first one
     answers.urls = urls;
     if (opts.showCommand) {
@@ -248,6 +256,8 @@ async function runWizard(urlsArg?: string[], opts: CliOptions = {}) {
 
     const action = await confirmStart(answers);
     if (action === 'start') break;
+    // "Change settings" asks everything, including what the options answered.
+    given = {};
   }
 
   await gateOnFfmpeg(answers);

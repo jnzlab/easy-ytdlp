@@ -34,13 +34,39 @@ export type CliOptions = {
 /** A command-line option the user has to correct. */
 export class OptionError extends Error {}
 
-function pick<T extends string>(value: string | undefined, allowed: readonly T[], name: string, fallback: T): T {
-  if (value == null) return fallback;
+/** Answers already given as command-line options; undefined means "not given". */
+export type Presets = {
+  mode?: MediaMode;
+  videoQuality?: VideoQuality;
+  container?: ContainerPref;
+  audioFormat?: AudioFormat;
+  audioQuality?: AudioQuality;
+  subtitleMode?: SubtitleMode;
+  subtitleLanguages?: string[];
+  /** False only for --no-auto-subs. */
+  autoSubtitles?: boolean;
+  playlist?: PlaylistMode;
+  outputDir?: string;
+  filenamePreset?: FilenamePreset;
+  embedThumbnail?: boolean;
+  embedMetadata?: boolean;
+  sponsorBlock?: boolean;
+};
+
+function pick<T extends string>(
+  value: string | undefined,
+  allowed: readonly T[],
+  name: string,
+): T | undefined {
+  if (value == null) return undefined;
   if ((allowed as readonly string[]).includes(value)) return value as T;
-  throw new OptionError(`Invalid ${name}: ${value}. Expected one of: ${allowed.join(', ')}`);
+  throw new OptionError(
+    `Invalid ${name}: ${value}. Expected one of: ${allowed.join(', ')}`,
+  );
 }
 
-function parseQuality(value: string | undefined): VideoQuality {
+function parseQuality(value: string | undefined): VideoQuality | undefined {
+  if (value == null) return undefined;
   if (!value || value === 'best') return 'best';
   if (value === '1080' || value === '720' || value === '480') return value;
   const height = Number(value.replace(/p$/i, ''));
@@ -48,13 +74,14 @@ function parseQuality(value: string | undefined): VideoQuality {
   throw new OptionError(`Invalid quality: ${value}. Use best, 1080, 720, 480, or a height like 1440.`);
 }
 
-function parsePlaylist(options: CliOptions): PlaylistMode {
-  const kind = pick(
+function parsePlaylist(options: CliOptions): PlaylistMode | undefined {
+  const explicit = pick(
     options.playlist,
     ['auto', 'single', 'all', 'range'] as const,
     'playlist',
-    options.playlistRange != null ? 'range' : 'auto',
   );
+  const kind = explicit ?? (options.playlistRange != null ? 'range' : undefined);
+  if (!kind) return undefined;
   if (options.playlistRange != null && kind !== 'range') {
     throw new OptionError(
       `--playlist-range cannot be combined with --playlist ${kind}.`,
@@ -79,81 +106,74 @@ function parsePlaylist(options: CliOptions): PlaylistMode {
   return { kind: 'range', start, stop };
 }
 
-function parseLanguages(value: string | undefined): string[] {
+function parseLanguages(value: string | undefined): string[] | undefined {
   return value
-    ? value
-        .split(',')
-        .map((lang) => lang.trim())
-        .filter(Boolean)
-    : [];
+    ?.split(',')
+    .map((lang) => lang.trim())
+    .filter(Boolean);
 }
 
+/** Validate the command-line options and collect the answers they give. */
+export function presetsFromOptions(options: CliOptions): Presets {
+  return {
+    mode: pick(
+      options.mode,
+      ['video', 'audio', 'video-only', 'subs-only', 'thumbnail-only'],
+      'mode',
+    ),
+    videoQuality: parseQuality(options.quality),
+    container: pick(options.container, ['best', 'mp4', 'mkv', 'webm'], 'container'),
+    audioFormat: pick(
+      options.audioFormat,
+      ['best', 'mp3', 'm4a', 'opus', 'flac', 'wav'],
+      'audio-format',
+    ),
+    audioQuality: pick(options.audioQuality, ['best', 'good'], 'audio-quality'),
+    subtitleMode: pick(options.subs, ['none', 'embed', 'write', 'both'], 'subs'),
+    subtitleLanguages: parseLanguages(options.subLangs),
+    autoSubtitles: options.autoSubs,
+    playlist: parsePlaylist(options),
+    outputDir: options.output,
+    filenamePreset: pick(
+      options.filename,
+      ['title', 'title-channel', 'title-date'],
+      'filename',
+    ),
+    embedThumbnail: options.embedThumbnail,
+    embedMetadata: options.embedMetadata,
+    sponsorBlock: options.sponsorblock,
+  };
+}
+
+/** Answers for a `--yes` run: the given options, with defaults for the rest. */
 export function answersFromOptions(urls: string[], options: CliOptions): Answers {
-  const mode = pick(
-    options.mode,
-    ['video', 'audio', 'video-only', 'subs-only', 'thumbnail-only'] as const,
-    'mode',
-    'video',
-  ) as MediaMode;
-  const subtitlesMode = pick(
-    options.subs,
-    ['none', 'embed', 'write', 'both'] as const,
-    'subs',
-    mode === 'subs-only' ? 'write' : 'none',
-  ) as SubtitleMode;
+  const given = presetsFromOptions(options);
+  const mode = given.mode ?? 'video';
+  const hasVideo = mode === 'video' || mode === 'video-only';
+  const subtitleMode =
+    given.subtitleMode ?? (mode === 'subs-only' ? 'write' : 'none');
 
   return {
     urls,
     mode,
-    videoQuality:
-      mode === 'video' || mode === 'video-only'
-        ? parseQuality(options.quality)
-        : undefined,
-    container:
-      mode === 'video' || mode === 'video-only'
-        ? (pick(
-            options.container,
-            ['best', 'mp4', 'mkv', 'webm'] as const,
-            'container',
-            'best',
-          ) as ContainerPref)
-        : undefined,
-    audioFormat:
-      mode === 'audio'
-        ? (pick(
-            options.audioFormat,
-            ['best', 'mp3', 'm4a', 'opus', 'flac', 'wav'] as const,
-            'audio-format',
-            'best',
-          ) as AudioFormat)
-        : undefined,
-    audioQuality:
-      mode === 'audio'
-        ? (pick(
-            options.audioQuality,
-            ['best', 'good'] as const,
-            'audio-quality',
-            'best',
-          ) as AudioQuality)
-        : undefined,
+    videoQuality: hasVideo ? (given.videoQuality ?? 'best') : undefined,
+    container: hasVideo ? (given.container ?? 'best') : undefined,
+    audioFormat: mode === 'audio' ? (given.audioFormat ?? 'best') : undefined,
+    audioQuality: mode === 'audio' ? (given.audioQuality ?? 'best') : undefined,
     subtitles: {
-      mode: subtitlesMode,
-      languages: parseLanguages(options.subLangs),
+      mode: subtitleMode,
+      languages: given.subtitleLanguages ?? [],
       // A requested language often exists only as an auto-caption, so accept
       // those by default; yt-dlp still prefers a manual track when there is one.
-      includeAutoGenerated: subtitlesMode !== 'none' && options.autoSubs !== false,
+      includeAutoGenerated:
+        subtitleMode !== 'none' && given.autoSubtitles !== false,
     },
-    playlist: parsePlaylist(options),
-    outputDir: options.output ?? process.cwd(),
-    filenamePreset: pick(
-      options.filename,
-      ['title', 'title-channel', 'title-date'] as const,
-      'filename',
-      'title',
-    ) as FilenamePreset,
-    embedThumbnail: Boolean(options.embedThumbnail),
-    embedMetadata: Boolean(options.embedMetadata),
-    sponsorBlock: Boolean(options.sponsorblock),
+    playlist: given.playlist ?? { kind: 'auto' },
+    outputDir: given.outputDir ?? process.cwd(),
+    filenamePreset: given.filenamePreset ?? 'title',
+    embedThumbnail: Boolean(given.embedThumbnail),
+    embedMetadata: Boolean(given.embedMetadata),
+    sponsorBlock: Boolean(given.sponsorBlock),
     showCommand: Boolean(options.showCommand),
   };
 }
