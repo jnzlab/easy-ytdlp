@@ -167,6 +167,8 @@ function metadataArgs(url: string, wholePlaylist: boolean): string[] {
     '--flat-playlist',
     // For a video link that also names its playlist, which of the two to describe.
     wholePlaylist ? '--yes-playlist' : '--no-playlist',
+    // YouTube Mixes (list=RD…) never end, and listing hundreds takes a minute.
+    ...(wholePlaylist && /[?&]list=RD/.test(url) ? ['-I', '1:100'] : []),
     '--ignore-no-formats-error',
     '-f',
     'b',

@@ -162,6 +162,11 @@ describe('fetchMetadata', () => {
 
     await fetchMetadata(ytDlp, 'https://youtu.be/x?list=PL1', { wholePlaylist: true });
     expect(calls[1]).toContain('--yes-playlist');
+    expect(calls[1]).not.toContain('-I');
+
+    // A YouTube Mix never ends, so only its start is listed
+    await fetchMetadata(ytDlp, 'https://youtu.be/x?list=RDx', { wholePlaylist: true });
+    expect(calls[2]!.join(' ')).toContain('-I 1:100');
   });
 
   it('never lets a missing pre-merged format abort the metadata fetch', async () => {

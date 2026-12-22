@@ -203,9 +203,9 @@ export function playlistEntries(meta: VideoMeta): PlaylistEntry[] {
 
 /** e.g. "8 videos · 1h 2m 5s"; leaves the time out when any video lacks one. */
 export function playlistSize(meta: VideoMeta): string {
-  const count =
-    meta.playlist_count === 1 ? '1 video' : `${meta.playlist_count ?? '?'} videos`;
   const durations = playlistEntries(meta).map((entry) => entry.duration);
+  const videos = meta.playlist_count ?? (durations.length || '?');
+  const count = videos === 1 ? '1 video' : `${videos} videos`;
   if (durations.length === 0 || durations.some((d) => d == null)) return count;
   const total = durations.reduce<number>((sum, d) => sum + (d ?? 0), 0);
   return `${count} · ${formatDuration(total)}`;
