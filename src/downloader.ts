@@ -195,6 +195,7 @@ export function parseProgressLine(line: string): ProgressPayload | null {
 
 export function parsePostprocessLine(line: string): string | null {
   const cleaned = stripAnsi(line).trim();
+  if (/\sfinished$/.test(cleaned)) return null;
   const m = cleaned.match(POSTPROCESS_RE);
   if (!m?.groups?.name) return null;
   const labels: Record<string, string> = {
@@ -221,6 +222,16 @@ export function parsePostprocessLine(line: string): string | null {
 export function progressFlags(): string[] {
   return ['--newline', '--progress'];
 }
+
+/**
+ * `--print` puts yt-dlp in quiet mode, which hides its `[Merger] …` lines.
+ * This template reports each post-processing step even so. It only feeds our
+ * own display, so it is left out of the command shown to the user.
+ */
+const POSTPROCESS_TEMPLATE_FLAGS = [
+  '--progress-template',
+  'postprocess:[%(progress.postprocessor)s] %(progress.status)s',
+];
 
 /**
  * Run yt-dlp with the given flags, show a progress bar, and collect
@@ -331,7 +342,12 @@ export async function runDownload(
     }
   };
 
-  const execFlags = [...youtubeCompatFlags(), ...progressFlags(), ...flags];
+  const execFlags = [
+    ...youtubeCompatFlags(),
+    ...progressFlags(),
+    ...POSTPROCESS_TEMPLATE_FLAGS,
+    ...flags,
+  ];
 
   return new Promise((resolve, reject) => {
     const fail = (raw: string) => {

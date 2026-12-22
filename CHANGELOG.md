@@ -28,6 +28,8 @@
 - The container choice applies to video-only downloads and to videos that come
   as a single file. It was ignored unless video and audio had to be merged.
 - The progress bar moves for fragmented (HLS/DASH) downloads.
+- "Merging…", "Extracting audio…" and similar steps show up after the download
+  instead of a bar that sits at 100%.
 
 ## 1.2.2 - 2026-12-04
 

@@ -19,6 +19,8 @@ describe('runDownload', () => {
     expect(result.filepaths).toEqual(['/tmp/downloads/video.mp4']);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('https://example.com/v');
+    // --print silences yt-dlp's own post-processing lines
+    expect(calls[0]!.some((arg) => arg.startsWith('postprocess:'))).toBe(true);
   });
 
   it('rejects with a humanized error when yt-dlp fails', async () => {

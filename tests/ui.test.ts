@@ -204,6 +204,11 @@ describe('parsePostprocessLine', () => {
     );
   });
 
+  it('labels a step when it starts, not when it finishes', () => {
+    expect(parsePostprocessLine('[Merger] started')).toBe('Merging video + audio…');
+    expect(parsePostprocessLine('[Merger] finished')).toBeNull();
+  });
+
   it('returns null for unrelated lines', () => {
     expect(parsePostprocessLine('[youtube] Downloading webpage')).toBeNull();
   });
