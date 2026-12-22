@@ -71,6 +71,11 @@ describe('DownloadProgress', () => {
     expect(text()).toContain('1 of 4 done  1 failed');
   });
 
+  it('says how many videos there are once', () => {
+    const { text } = run(['a', 'b']);
+    expect(text().match(/2 videos/g)).toHaveLength(1);
+  });
+
   it('follows a playlist whose videos turn up one by one', () => {
     const { progress, send, text } = run(['list']);
     progress.start(0);

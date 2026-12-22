@@ -106,7 +106,7 @@ export class DownloadProgress {
     const { heading, details } = this.about;
     const title = heading ?? (single ? items[0]!.title : `${count} videos`);
     const top = [
-      ...header(size, title, [single ? details : `${count} videos · ${details}`], t),
+      ...header(size, title, [single || !heading ? details : `${count} videos · ${details}`], t),
       '',
     ];
 
