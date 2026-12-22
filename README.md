@@ -43,6 +43,8 @@ easy-ytdlp <url> --yes --mode audio --audio-format mp3 --audio-quality good
 easy-ytdlp --batch-file urls.txt --yes --mode video --quality best
 ```
 
+The exit code is non-zero if any download fails, including part of a playlist.
+
 Useful flags:
 
 - `--mode video|audio|video-only|subs-only|thumbnail-only`

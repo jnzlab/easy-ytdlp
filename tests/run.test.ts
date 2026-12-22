@@ -15,6 +15,11 @@ vi.mock('@clack/prompts', () => ({
   isCancel: vi.fn(() => false),
 }));
 
+vi.mock('../src/deno.js', async (original) => ({
+  ...(await original<typeof import('../src/deno.js')>()),
+  offerDenoInstall: vi.fn(async () => true),
+}));
+
 const p = await import('@clack/prompts');
 const { downloadAndReport } = await import('../src/run.js');
 
@@ -48,10 +53,42 @@ describe('downloadAndReport', () => {
       { ...DEAD, stdout: '/out/one.mp4\n/out/three.mp4' },
     ]);
 
-    await downloadAndReport(ytDlp, answers(['https://example.com/list']));
+    const ok = await downloadAndReport(ytDlp, answers(['https://example.com/list']));
+
+    expect(ok).toBe(false);
 
     expect(p.log.success).toHaveBeenCalledWith('Saved 2 files');
     expect(p.log.error).toHaveBeenCalledWith(expect.stringMatching(/unavailable/));
+    expect(p.outro).toHaveBeenCalledWith('Finished with errors');
+  });
+
+  it('reports success only when every URL downloaded', async () => {
+    const good = { exit: 'close' as const, stdout: '/out/one.mp4' };
+    const urls = ['https://example.com/1', 'https://example.com/2'];
+
+    expect(
+      await downloadAndReport(makeFakeYtDlp([good, good]).ytDlp, answers(urls)),
+    ).toBe(true);
+    // Regression: this exited 0, so scripts saw a success.
+    expect(
+      await downloadAndReport(makeFakeYtDlp([good, DEAD]).ytDlp, answers(urls)),
+    ).toBe(false);
+  });
+
+  it('still reports other failures after a successful Deno retry', async () => {
+    const { ytDlp, calls } = makeFakeYtDlp([
+      DEAD,
+      { exit: 'error', errorMessage: 'ERROR: [youtube] x: n challenge solving failed' },
+      { exit: 'close', stdout: '/out/two.mp4' },
+    ]);
+
+    const ok = await downloadAndReport(
+      ytDlp,
+      answers(['https://example.com/1', 'https://youtu.be/dQw4w9WgXcQ']),
+    );
+
+    expect(calls).toHaveLength(3);
+    expect(ok).toBe(false);
     expect(p.outro).toHaveBeenCalledWith('Finished with errors');
   });
 

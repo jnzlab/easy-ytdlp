@@ -52,8 +52,8 @@ function reportSaved(filepaths: string[], answers: Answers): void {
 }
 
 /**
- * Download and report results. Resolves to false when nothing downloaded, so
- * the caller can exit non-zero.
+ * Download and report results. Resolves to false when anything failed, so the
+ * caller can exit non-zero.
  * Failures caused by a missing JS runtime get one offer to install Deno,
  * followed by a retry of just those URLs.
  */
@@ -65,6 +65,8 @@ export async function downloadAndReport(
   // A retry can report a file the first attempt already saved.
   const allPaths = new Set<string>();
   let pending = answers.urls;
+  // Failures from the first attempt that installing Deno could not fix.
+  let unresolved = 0;
 
   for (let attempt = 0; ; attempt++) {
     p.log.info(
@@ -79,7 +81,7 @@ export async function downloadAndReport(
     });
     for (const path of filepaths) allPaths.add(path);
 
-    if (failures.length === 0) {
+    if (failures.length === 0 && unresolved === 0) {
       reportSaved([...allPaths], answers);
       p.outro('Finished');
       return true;
@@ -102,6 +104,7 @@ export async function downloadAndReport(
       (await offerDenoInstall({ canPrompt: options.canPrompt }))
     ) {
       pending = jsRuntimeFailures.map((f) => f.url);
+      unresolved = failures.length - jsRuntimeFailures.length;
       continue;
     }
 
@@ -110,7 +113,7 @@ export async function downloadAndReport(
       reportSaved([...allPaths], answers);
       p.log.warn('Some downloads failed — see the errors above.');
       p.outro('Finished with errors');
-      return true;
+      return false;
     }
 
     p.outro('Failed');

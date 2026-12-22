@@ -18,6 +18,8 @@
   to 360p or failed when a video did not have it.
 - A failed `update-binary` no longer deletes the working yt-dlp. The old binary
   is replaced only once the new one has downloaded.
+- The exit code is non-zero when any download fails. If at least one URL had
+  succeeded, it used to be `0`.
 
 ## 1.2.2 - 2026-12-04
 
