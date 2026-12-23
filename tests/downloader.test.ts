@@ -18,6 +18,7 @@ describe('runDownload', () => {
           '[youtube] x: Downloading webpage',
           'easy-ytdlp:video {"title": "Trial and Error", "filesize_approx": 30}',
           'easy-ytdlp:progress {"status": "downloading", "downloaded_bytes": 5, "total_bytes": 20, "speed": 2.5}',
+          'easy-ytdlp:progress {"status": "finished", "downloaded_bytes": 20, "total_bytes": 20}',
           'easy-ytdlp:progress {"status": "finished", "total_bytes": 20}',
           '/tmp/downloads/Trial and Error.mp4',
         ].join('\n'),
@@ -31,7 +32,9 @@ describe('runDownload', () => {
     expect(events).toEqual([
       { type: 'video', title: 'Trial and Error', bytes: 30 },
       { type: 'progress', downloaded: 5, total: 20, speed: 2.5 },
-      { type: 'stream-done', bytes: 20 },
+      { type: 'stream-done', bytes: 20, isOld: false },
+      // Found in the folder
+      { type: 'stream-done', bytes: 20, isOld: true },
       { type: 'saved', path: '/tmp/downloads/Trial and Error.mp4' },
     ]);
     expect(calls[0]!.at(-1)).toBe('https://example.com/v');
@@ -120,6 +123,11 @@ describe('error messages', () => {
     expect(await explain('ERROR: Postprocessing: Conversion failed!')).toMatch(
       /could not process/,
     );
+    const silent = await explain(
+      'easy-ytdlp:step ExtractAudio started\nERROR: Postprocessing: WARNING: unable to obtain file audio codec with ffprobe',
+    );
+    expect(silent).toMatch(/has no sound/);
+    expect(await explain('easy-ytdlp:step X started\nERROR: Postprocessing: x')).not.toContain('easy-ytdlp:');
   });
 
   it('points at the JS runtime for a 403 from YouTube', async () => {

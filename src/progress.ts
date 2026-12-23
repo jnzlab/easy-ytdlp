@@ -18,6 +18,8 @@ interface Item {
   speed?: number;
   /** What happens after downloading, e.g. "Joining picture and sound…". */
   step?: string;
+  /** Something was downloaded for it, rather than found in the folder. */
+  isNew?: boolean;
   /** The file was there before, so nothing was downloaded. */
   isOld?: boolean;
 }
@@ -93,11 +95,13 @@ export class DownloadProgress {
 
     switch (event.type) {
       case 'progress':
+        item.isNew = true;
         item.downloaded = event.downloaded;
         item.streamBytes = event.total;
         item.speed = event.speed;
         break;
       case 'stream-done':
+        item.isNew ||= !event.isOld;
         item.finished += event.bytes || item.streamBytes || item.downloaded;
         item.downloaded = 0;
         item.streamBytes = undefined;
@@ -107,7 +111,7 @@ export class DownloadProgress {
         break;
       case 'saved':
         item.status = 'done';
-        item.isOld = event.isOld ?? item.finished + item.downloaded === 0;
+        item.isOld = event.isOld ?? !item.isNew;
         item.bytes ??= event.bytes;
         break;
     }

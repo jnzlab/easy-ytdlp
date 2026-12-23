@@ -20,6 +20,10 @@
 ### Fixed
 
 - Instagram posts with a photo failed with "There is no video in this post".
+- A file that was already there was reported as newly saved when the site serves
+  picture and sound in one file.
+- Asking for the sound of a silent video says that there is none, instead of
+  blaming the file type.
 - An Instagram post that is not shown to visitors is explained in plain words.
 - Only one video per Instagram account could be saved to a folder. Instagram
   videos have no titles, so they all got the same name and every one after the

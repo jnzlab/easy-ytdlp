@@ -156,7 +156,7 @@ class Downloads {
       process.once('SIGTERM', onTerminate);
     }
 
-    // yt-dlp says nothing when it finds a finished file and skips the download.
+    // A video is skipped when nothing is downloaded between its start and its end.
     let isSkipped = false;
     let photos = 0;
     let startedAt = 0;
@@ -168,7 +168,9 @@ class Downloads {
       }
       progress.handle(event);
       if (event.type === 'video') isSkipped = true;
-      if (event.type === 'progress' || event.type === 'stream-done') isSkipped = false;
+      if (event.type === 'progress' || (event.type === 'stream-done' && !event.isOld)) {
+        isSkipped = false;
+      }
       if (event.type === 'saved' && !this.paths.has(event.path)) {
         this.paths.set(event.path, event.isOld ?? isSkipped);
       }
@@ -288,7 +290,11 @@ export async function downloadAndReport(
   if (downloads.paths.size === 0) console.log(`Saved to ${folder}`);
   if (downloads.paths.size > 1) {
     const files = saved === 1 ? '1 file' : `${saved} files`;
-    console.log(`Saved ${files} to ${folder}${old ? `, ${old} already there` : ''}`);
+    console.log(
+      saved === 0
+        ? `Nothing new: all ${old} files were in ${folder} already`
+        : `Saved ${files} to ${folder}${old ? `, ${old} already there` : ''}`,
+    );
   }
   return true;
 }

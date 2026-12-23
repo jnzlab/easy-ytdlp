@@ -73,6 +73,8 @@ function photoFlags(answers: Answers, part: PostPart): string[] {
     '--ignore-no-formats-error',
     '--skip-download',
     '--write-thumbnail',
+    // Unlike videos, these would be downloaded again when they are there.
+    '--no-overwrites',
     ...positionFlags(part),
     '-P',
     answers.outputDir,

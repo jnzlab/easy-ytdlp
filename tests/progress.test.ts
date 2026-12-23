@@ -98,6 +98,16 @@ describe('DownloadProgress', () => {
     expect(text()).toContain('1 of 3 done');
   });
 
+  it('tells a file found in the folder from a new one', () => {
+    const { progress, send, text } = run(['a', 'b']);
+    for (const [i, isOld] of [true, false].entries()) {
+      progress.start(i);
+      send({ type: 'video' }, { type: 'stream-done', bytes: MB, isOld }, { type: 'saved', path: '/x' });
+      progress.end(true);
+    }
+    expect(text()).toMatch(/Title a +already there[^]*Title b +(?!already)/);
+  });
+
   it('fits any window, and always shows the current video', () => {
     const urls = Array.from({ length: 60 }, (_, i) => `${'長い'.repeat(40)}${i}`);
     for (const at of [0, 30, 59]) {

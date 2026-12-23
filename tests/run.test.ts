@@ -97,11 +97,22 @@ describe('downloadAndReport', () => {
 
 describe('a file that is there already', () => {
   const VIDEO = 'easy-ytdlp:video {"title": "One"}';
-  const DATA = 'easy-ytdlp:progress {"status": "finished", "total_bytes": 9}';
+  const DATA = 'easy-ytdlp:progress {"status": "finished", "downloaded_bytes": 9, "total_bytes": 9}';
 
   it('is not passed off as a new download', async () => {
     const { ytDlp } = makeFakeYtDlp([{ exit: 'close', stdout: `${VIDEO}\n/out/one.mp4` }]);
     expect(await downloadAndReport(ytDlp, answers(['https://example.com/v']))).toBe(true);
+    expect(output()).toMatch(/one\.mp4 .*already there, not downloaded again/);
+  });
+
+  it('is recognized when picture and sound come in one file', async () => {
+    const { ytDlp } = makeFakeYtDlp([
+      {
+        exit: 'close',
+        stdout: `${VIDEO}\neasy-ytdlp:progress {"status": "finished", "total_bytes": 9}\n/out/one.mp4`,
+      },
+    ]);
+    await downloadAndReport(ytDlp, answers(['https://example.com/v']));
     expect(output()).toMatch(/one\.mp4 .*already there, not downloaded again/);
   });
 
@@ -115,6 +126,14 @@ describe('a file that is there already', () => {
     expect(output()).toMatch(/one\.mp4 .*already there/);
     expect(output()).not.toMatch(/two\.mp4 .*already there/);
     expect(output()).toMatch(/Saved 1 file to .*, 1 already there/);
+
+    printed = [];
+    const again = makeFakeYtDlp([
+      { exit: 'close', stdout: `${VIDEO}\n/out/one.mp4` },
+      { exit: 'close', stdout: `${VIDEO}\n/out/two.mp4` },
+    ]);
+    await downloadAndReport(again.ytDlp, answers(['https://example.com/1', 'https://example.com/2']));
+    expect(output()).toContain('Nothing new: all 2 files were in /out already');
   });
 });
 

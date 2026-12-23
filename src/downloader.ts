@@ -13,8 +13,11 @@ export type DownloadEvent =
   /** It starts on a video; `count` is how many the link stands for. */
   | { type: 'video'; title?: string; bytes?: number; count?: number }
   | { type: 'progress'; downloaded: number; total?: number; speed?: number }
-  /** One of the video's streams, such as its sound, is complete. */
-  | { type: 'stream-done'; bytes?: number }
+  /**
+   * One of the video's streams, such as its sound, is complete. `isOld` when
+   * the file was there before.
+   */
+  | { type: 'stream-done'; bytes?: number; isOld?: boolean }
   /** Work after downloading, such as joining picture and sound. */
   | { type: 'step'; label: string }
   /** `isOld` when the file was there before, where that is known. */
@@ -63,6 +66,7 @@ function cleanStderr(raw: string): string {
     .filter(
       (line) =>
         line &&
+        !line.startsWith('easy-ytdlp:') &&
         !/^(?:Error code: .*|Process error:|Stderr:)$/.test(line) &&
         !/^\[\w+\] (?:started|processing|finished)$/.test(line),
     );
@@ -88,6 +92,10 @@ function humanizeError(raw: string, url = ''): string {
       '',
       `yt-dlp said: ${said}`,
     ].join('\n');
+  }
+
+  if (lower.includes('unable to obtain file audio codec')) {
+    return 'This video has no sound, so there was nothing to convert. The video itself was left in the folder.';
   }
 
   if (lower.includes('postprocessing:')) {
@@ -273,7 +281,10 @@ export function parseReport(line: string): DownloadEvent | null {
       speed?: number;
     };
     const total = progress.total_bytes ?? progress.total_bytes_estimate;
-    if (progress.status === 'finished') return { type: 'stream-done', bytes: total };
+    if (progress.status === 'finished') {
+      // yt-dlp only counts bytes when it downloads any.
+      return { type: 'stream-done', bytes: total, isOld: progress.downloaded_bytes == null };
+    }
     return {
       type: 'progress',
       downloaded: progress.downloaded_bytes ?? 0,

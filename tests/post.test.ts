@@ -99,7 +99,7 @@ describe('getting a post', () => {
       expect.stringContaining('-I 4 '),
     ]);
     expect(commands(answersFor(mixed, { playlist: 'single' }))).toEqual([
-      expect.stringMatching(/--write-thumbnail -I 1 /),
+      expect.stringMatching(/--write-thumbnail --no-overwrites -I 1 /),
     ]);
     expect(commands(answersFor(photo, { playlistRange: '3:9' }))[0]).toContain('--write-thumbnail');
     // Nothing to get: yt-dlp runs as usual and says why.
