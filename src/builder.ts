@@ -1,3 +1,4 @@
+import { isInstagramUrl } from './media.js';
 import type {
   Answers,
   AudioQuality,
@@ -11,6 +12,14 @@ const FILENAME_TEMPLATES: Record<FilenamePreset, string> = {
   'title-channel': '%(title)s [%(uploader)s]',
   'title-date': '%(upload_date)s - %(title)s',
 };
+
+/**
+ * What sets a video apart from others with the same title, for its name.
+ * Instagram has no titles, so yt-dlp calls every video "Video by <account>".
+ */
+function identity(answers: Answers): string {
+  return answers.urls.every(isInstagramUrl) ? ' %(id)s' : '';
+}
 
 /**
  * What sets this download apart from others of the same video, for its name.
@@ -189,7 +198,8 @@ export function buildFlags(answers: Answers): string[] {
 
   // Output path + filename template
   flags.push('-P', answers.outputDir);
-  flags.push('-o', `${FILENAME_TEMPLATES[answers.filenamePreset]}${variant(answers)}.%(ext)s`);
+  const name = FILENAME_TEMPLATES[answers.filenamePreset] + identity(answers) + variant(answers);
+  flags.push('-o', `${name}.%(ext)s`);
 
   // Extras
   if (answers.embedThumbnail && answers.mode !== 'thumbnail-only') {

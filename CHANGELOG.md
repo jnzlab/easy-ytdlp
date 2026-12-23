@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Only one video per Instagram account could be saved to a folder. Instagram
+  videos have no titles, so they all got the same name and every one after the
+  first was skipped. Names now include the video's code, such as
+  `Video by nasa Chunk8-jurw [720p].mp4`.
+
 ## 1.4.0 - 2026-12-22
 
 ### Changed

@@ -11,6 +11,10 @@ export function looksLikeUrl(input: string): boolean {
   }
 }
 
+export function isInstagramUrl(url: string): boolean {
+  return looksLikeUrl(url) && /(?:^|\.)instagram\.com$/.test(new URL(url).hostname);
+}
+
 /** Split user-provided text into individual URLs (space, comma, or newline separated). */
 export function splitUrlList(text: string): string[] {
   return text

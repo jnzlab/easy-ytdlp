@@ -324,6 +324,15 @@ describe('buildFlags', () => {
     expect(nameOf({ urls, uprightUrls: [] })).toContain('%(height& [{}p]|)s');
   });
 
+  it('tells apart Instagram videos, which all have the same title', () => {
+    for (const host of ['www.instagram.com', 'instagram.com']) {
+      expect(nameOf({ urls: [`https://${host}/reel/Chunk8-jurw/`] })).toBe(
+        '%(title)s %(id)s%(height& [{}p]|)s.%(ext)s',
+      );
+    }
+    expect(nameOf({ urls: ['https://notinstagram.com/p/x'] })).not.toContain('%(id)s');
+  });
+
   it('maps extras', () => {
     const flags = buildFlags(
       base({
