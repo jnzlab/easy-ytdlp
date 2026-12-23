@@ -3,7 +3,7 @@ import * as p from '@clack/prompts';
 import { readFileSync } from 'node:fs';
 import { createYtDlp, updateBinary } from './binary.js';
 import { buildFlags, formatCommand } from './builder.js';
-import { fetchMetadata, progressFlags } from './downloader.js';
+import { fetchMetadata, LoginNeeded, progressFlags } from './downloader.js';
 import { ensureFfmpegIfNeeded } from './ffmpeg.js';
 import { describeAnswers, isInstagramUrl, isUpright, looksLikeUrl } from './media.js';
 import {
@@ -75,36 +75,49 @@ async function gateOnFfmpeg(
 async function readPosts(
   ytDlp: YTDlpWrapInstance,
   answers: Answers,
-): Promise<{ answers: Answers; metas: Map<string, VideoMeta> }> {
+  login?: string,
+): Promise<{ answers: Answers; metas: Map<string, VideoMeta>; hopeless: Map<string, string> }> {
   const metas = new Map<string, VideoMeta>();
+  const hopeless = new Map<string, string>();
+  const logins: Record<string, string> = {};
   const posts: Record<string, PostPart[]> = {};
   const uprightUrls: string[] = [];
+  // Without the login first: most posts don't need it.
+  const fetchPost = (url: string) =>
+    fetchMetadata(ytDlp, url).catch(async (err) => {
+      if (!(err instanceof LoginNeeded) || !login || login === 'none') throw err;
+      const meta = await fetchMetadata(ytDlp, url, { login });
+      logins[url] = login;
+      return meta;
+    });
   const read = async (url: string) => {
     try {
-      const meta = await fetchMetadata(ytDlp, url);
+      const meta = await fetchPost(url);
       metas.set(url, meta);
       const items = postItems(meta);
       if (items.length > 0) posts[url] = postParts(items, wantedItems(items, answers));
       if (isUpright(meta)) uprightUrls.push(url);
-    } catch {
-      // The download itself reports whatever is wrong with this link.
+    } catch (err) {
+      if (err instanceof LoginNeeded) hopeless.set(url, err.message);
+      // The download itself reports whatever else is wrong with this link.
     }
   };
   const urls = answers.urls.filter(isInstagramUrl);
   if (urls.length > 0) console.log(urls.length === 1 ? 'Reading the post…' : 'Reading the posts…');
   for (let i = 0; i < urls.length; i += 4) await Promise.all(urls.slice(i, i + 4).map(read));
-  return { answers: { ...answers, posts, uprightUrls }, metas };
+  return { answers: { ...answers, posts, uprightUrls, logins }, metas, hopeless };
 }
 
 /** Run with the given options and defaults, asking nothing. */
 async function runWithoutAsking(urls: string[], opts: CliOptions): Promise<void> {
   const wanted = answersFromOptions(urls, opts);
   const ytDlp = await createYtDlp({ onStatus: (message) => console.log(message) });
-  const { answers, metas } = await readPosts(ytDlp, wanted);
+  const { login } = presetsFromOptions(opts);
+  const { answers, metas, hopeless } = await readPosts(ytDlp, wanted, login);
   console.log(describeAnswers(answers));
   if (answers.showCommand) showCommandForAnswers(answers);
   await gateOnFfmpeg(answers, { canPrompt: false });
-  if (!(await downloadAndReport(ytDlp, answers, { canPrompt: false, metas }))) process.exit(1);
+  if (!(await downloadAndReport(ytDlp, answers, { canPrompt: false, metas, hopeless }))) process.exit(1);
 }
 
 /** Let the user choose everything on the settings screen. */
@@ -183,6 +196,10 @@ program
   .option('--playlist-range <range>', 'Playlist items to download, for example 2:5')
   .option('--embed-thumbnail', 'Embed thumbnail as cover art')
   .option('--embed-metadata', 'Embed metadata')
+  .option(
+    '--login-from <browser>',
+    'Use the Instagram login of this browser for posts that need one, for example chrome',
+  )
   .option('--sponsorblock', 'Remove SponsorBlock default segments')
   .action(async (urls: string[] | undefined, options: CliOptions) => {
     let allUrls = urls ?? [];

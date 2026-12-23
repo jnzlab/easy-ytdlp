@@ -56,6 +56,11 @@ function variant(answers: Answers): string {
   }
 }
 
+function loginFlags({ urls, logins }: Answers): string[] {
+  const login = urls[0] && logins?.[urls[0]];
+  return login ? ['--cookies-from-browser', login] : [];
+}
+
 /** Which items of a post to get. */
 function positionFlags(part: PostPart | undefined): string[] {
   return part?.positions ? ['-I', part.positions.join(',')] : [];
@@ -70,6 +75,7 @@ function photoFlags(answers: Answers, part: PostPart): string[] {
     // yt-dlp's title says "Video by".
     .replace('%(title)s', 'Photo by %(channel,uploader)s');
   return [
+    ...loginFlags(answers),
     '--ignore-no-formats-error',
     '--skip-download',
     '--write-thumbnail',
@@ -137,7 +143,7 @@ function containerFlags(container: ContainerPref | undefined): string[] {
  */
 export function buildFlags(answers: Answers, part?: PostPart): string[] {
   if (part?.kind === 'photo') return photoFlags(answers, part);
-  const flags: string[] = [];
+  const flags = loginFlags(answers);
 
   switch (answers.mode) {
     case 'video':

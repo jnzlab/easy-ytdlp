@@ -89,6 +89,19 @@ Useful flags:
 - `--playlist auto|single|all` or `--playlist-range 2:5` (default `auto`: a playlist link downloads in full, a video link just that video)
 - `--filename title|title-channel|title-date`
 - `--embed-thumbnail --embed-metadata --sponsorblock`
+- `--login-from chrome|firefox|safari|brave|edge|chromium|opera|vivaldi|whale|none` (see below)
+
+### Instagram posts that need a login
+
+Instagram shows some posts, such as age-restricted reels, only to people who are logged in. For those, easy-ytdlp asks which browser you use for Instagram and takes the login from there. It remembers the browser for next time.
+
+- You never type your password. yt-dlp reads the login from the browser on your computer and sends it only to Instagram.
+- The login is used only for posts that don't open without it.
+- You can only download what your account can see. Posts of private accounts you follow should work too.
+- Instagram may limit accounts that download a lot, so a second account is safer.
+- To choose in advance, add `--login-from firefox`, or `--login-from "chrome:Profile 1"` for one profile. To forget the choice, add `--login-from none`.
+- With `--yes`, the login is only used if you add `--login-from`.
+- On Windows, Chrome and Edge usually keep other programs from reading their logins. Firefox works best there.
 
 ### Example session
 
@@ -117,7 +130,7 @@ Guided choices for:
 
 These need the raw `yt-dlp` CLI directly:
 
-- Login / cookies-based extraction
+- Logging in to sites other than Instagram
 - DRM content
 - Live streams from the start
 

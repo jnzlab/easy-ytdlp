@@ -7,6 +7,8 @@ const PREFS_PATH = join(paths.config, 'preferences.json');
 
 export interface Preferences {
   outputDir?: string;
+  /** The browser whose Instagram login to use for posts that need one. */
+  login?: string;
 }
 
 export async function loadPreferences(): Promise<Preferences> {

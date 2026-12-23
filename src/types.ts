@@ -57,6 +57,8 @@ export interface Answers {
   uprightUrls?: string[];
   /** What to get from the links that are posts, such as Instagram's. */
   posts?: Record<string, PostPart[]>;
+  /** The browser to take the login from, for links that need one. */
+  logins?: Record<string, string>;
   mode: MediaMode;
   videoQuality?: VideoQuality;
   container?: ContainerPref;

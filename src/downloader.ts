@@ -3,6 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { VideoMeta } from './types.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
 import { ffmpegInstallHint } from './ffmpeg.js';
+import { browserName } from './login.js';
 import { isInstagramUrl } from './media.js';
 import { isPhoto } from './post.js';
 import { youtubeCompatFlags } from './youtube-compat.js';
@@ -73,15 +74,78 @@ function cleanStderr(raw: string): string {
   return [...new Set(lines)].join('\n') || raw.trim();
 }
 
-function humanizeError(raw: string, url = ''): string {
-  const said = cleanStderr(raw);
-  // Classify by what failed. Warnings often mention ffmpeg or a missing
-  // library that had nothing to do with it.
-  const lower = said
+/**
+ * The part to classify an error by, in lower case. Warnings often mention
+ * ffmpeg or a missing library that had nothing to do with it.
+ */
+function whatFailed(said: string): string {
+  return said
     .split('\n')
     .filter((line) => !/^warning:/i.test(line))
     .join('\n')
     .toLowerCase();
+}
+
+/** Instagram only shows this to people who are logged in. */
+export class LoginNeeded extends Error {}
+
+/** Why Instagram wants a login, or why the one that was used is no good. */
+function loginProblem(raw: string, login?: string): string | undefined {
+  const lower = whatFailed(cleanStderr(raw));
+  const isLimited = /available to everyone|certain audiences|restricted video/.test(lower);
+  const isHidden =
+    /empty media response|rate-limit|registered users|login (?:required|page)|--cookies|not granting access/.test(
+      lower,
+    );
+
+  if (login) {
+    const browser = browserName(login);
+    // A login that is locked away is only a warning, and Instagram then sees nobody.
+    const isLocked = /cannot decrypt|failed to decrypt|keyring/i.test(raw);
+    const isUnread = /cookies? database|dpapi|permission denied|not permitted/.test(lower);
+    if (isUnread || (isLocked && (isLimited || isHidden))) {
+      const hint =
+        process.platform === 'win32' ? ' On Windows, Firefox usually works best.' : '';
+      return `The login of ${browser} could not be read.${hint}`;
+    }
+    if (isLimited || isHidden) {
+      return `${browser} is not logged in to Instagram, or that login has expired.`;
+    }
+    // Any other answer than "too many requests"
+    return /info extraction failed: http error 4(?!29)/.test(lower)
+      ? `The Instagram account in ${browser} can't open this post either, or it was removed.`
+      : undefined;
+  }
+
+  const useLogin =
+    'To use the Instagram login of your browser, add for example --login-from chrome.';
+  if (isLimited) {
+    return [
+      'Instagram only shows this post to people who are logged in, because it is limited by age or in some other way.',
+      'It may open in your browser because you are logged in there.',
+      '',
+      useLogin,
+    ].join('\n');
+  }
+  if (isHidden) {
+    return [
+      'Instagram did not show this post to a visitor who is not logged in.',
+      'The post may be private, limited by age or removed. If it opens in a private browser window, Instagram is limiting your connection: wait a while, then try again.',
+      '',
+      useLogin,
+    ].join('\n');
+  }
+  return undefined;
+}
+
+function toError(raw: string, url = '', login?: string): Error {
+  const problem = isInstagramUrl(url) ? loginProblem(raw, login) : undefined;
+  return problem ? new LoginNeeded(problem) : new Error(humanizeError(raw, url));
+}
+
+function humanizeError(raw: string, url = ''): string {
+  const said = cleanStderr(raw);
+  const lower = whatFailed(said);
   const forbidden = /http error 403|403: forbidden/.test(lower);
 
   if (/ff(?:mpeg|probe)\S*(?: and \S+)? (?:not found|is not installed)/.test(lower)) {
@@ -142,20 +206,6 @@ function humanizeError(raw: string, url = ''): string {
     if (/no video (?:in this post|formats found)/.test(lower)) {
       return 'This post only has photos, so there is no video or sound to save.';
     }
-    if (/available to everyone|certain audiences|restricted video/.test(lower)) {
-      return [
-        'Instagram only shows this post to people who are logged in, because it is limited by age or in some other way.',
-        '',
-        'It may open in your browser because you are logged in there. easy-ytdlp is not, so it cannot get this one.',
-      ].join('\n');
-    }
-    if (/empty media response|rate-limit|registered users|login required|not granting access/.test(lower)) {
-      return [
-        'Instagram did not show this post to easy-ytdlp, which visits without logging in.',
-        '',
-        'The post may be private, age-restricted or removed. If it opens in a private browser window, Instagram is limiting your connection: wait a while, then try again.',
-      ].join('\n');
-    }
   }
 
   if (forbidden) {
@@ -202,9 +252,10 @@ function humanizeError(raw: string, url = ''): string {
  * YouTube frequently has no pre-merged format any more, so
  * `--ignore-no-formats-error` keeps metadata from depending on one.
  */
-function metadataArgs(url: string, wholePlaylist: boolean): string[] {
+function metadataArgs(url: string, wholePlaylist: boolean, login?: string): string[] {
   return [
     ...youtubeCompatFlags(),
+    ...(login ? ['--cookies-from-browser', login] : []),
     '-J',
     '--flat-playlist',
     // For a video link that also names its playlist, which of the two to describe.
@@ -230,10 +281,14 @@ function countVideos(entries: VideoMeta[]): number {
 export async function fetchMetadata(
   ytDlp: YTDlpWrapInstance,
   url: string,
-  options: { wholePlaylist?: boolean } = {},
+  options: {
+    wholePlaylist?: boolean;
+    /** Browser to take the login from. */
+    login?: string;
+  } = {},
 ): Promise<VideoMeta> {
   try {
-    const args = metadataArgs(url, options.wholePlaylist ?? false);
+    const args = metadataArgs(url, options.wholePlaylist ?? false, options.login);
     const meta = JSON.parse(await ytDlp.execPromise(args)) as VideoMeta | null;
     if (!meta) throw new Error('yt-dlp returned no information for this URL.');
     if (isPhoto(meta)) return { ...meta, title: `Photo by ${meta.channel ?? meta.uploader}` };
@@ -256,7 +311,7 @@ export async function fetchMetadata(
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(humanizeError(msg, url));
+    throw toError(msg, url, options.login);
   }
 }
 
@@ -351,6 +406,8 @@ export async function runDownload(
     onEvent?: (event: DownloadEvent) => void;
     /** Stops yt-dlp. */
     signal?: AbortSignal;
+    /** The browser whose login `flags` ask for. */
+    login?: string;
     /** What is known about `url`, to download without visiting it again. */
     known?: VideoMeta;
   } = {},
@@ -358,7 +415,7 @@ export async function runDownload(
   let lastError = '';
 
   return new Promise((resolve, reject) => {
-    const fail = (raw: string) => reject(new Error(humanizeError(raw, options.url)));
+    const fail = (raw: string) => reject(toError(raw, options.url, options.login));
 
     const emitter = ytDlp.exec([
       ...youtubeCompatFlags(),

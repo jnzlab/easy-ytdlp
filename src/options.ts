@@ -1,3 +1,4 @@
+import { isLoginSource, LOGIN_SOURCES } from './login.js';
 import { fullPath } from './media.js';
 import type {
   Answers,
@@ -30,6 +31,7 @@ export type CliOptions = {
   embedThumbnail?: boolean;
   embedMetadata?: boolean;
   sponsorblock?: boolean;
+  loginFrom?: string;
 };
 
 /** A command-line option the user has to correct. */
@@ -52,6 +54,8 @@ export type Presets = {
   embedThumbnail?: boolean;
   embedMetadata?: boolean;
   sponsorBlock?: boolean;
+  /** Browser to take the Instagram login from; "none" to do without. */
+  login?: string;
 };
 
 function pick<T extends string>(
@@ -107,6 +111,13 @@ function parsePlaylist(options: CliOptions): PlaylistMode | undefined {
   return { kind: 'range', start, stop };
 }
 
+function parseLogin(value: string | undefined): string | undefined {
+  if (value === undefined || value === 'none' || isLoginSource(value)) return value;
+  throw new OptionError(
+    `Invalid login-from: ${value}. Expected none or one of: ${LOGIN_SOURCES.join(', ')}. A profile can follow, as in chrome:Default.`,
+  );
+}
+
 function parseLanguages(value: string | undefined): string[] | undefined {
   return value
     ?.split(',')
@@ -144,6 +155,7 @@ export function presetsFromOptions(options: CliOptions): Presets {
     embedThumbnail: options.embedThumbnail,
     embedMetadata: options.embedMetadata,
     sponsorBlock: options.sponsorblock,
+    login: parseLogin(options.loginFrom),
   };
 }
 

@@ -170,7 +170,7 @@ describe('Instagram errors', () => {
       'The webpage request was redirected to the login page. You have exceeded the rate-limit for accessing posts anonymously',
     ]) {
       const message = await explain(`ERROR: [Instagram] x: ${reason}`);
-      expect(message).toMatch(/private, age-restricted or removed/);
+      expect(message).toMatch(/private, limited by age or removed/);
       expect(message).toMatch(/try again/);
     }
   });

@@ -1,6 +1,7 @@
 import { isJsRuntimeError, offerDenoInstall } from './deno.js';
 import { createYtDlp } from './binary.js';
-import { fetchMetadata } from './downloader.js';
+import { fetchMetadata, LoginNeeded } from './downloader.js';
+import { browserName, installedBrowsers, LoginForm } from './login.js';
 import { looksLikeUrl, splitUrlList } from './media.js';
 import type { Presets } from './options.js';
 import { loadPreferences, savePreferences } from './preferences.js';
@@ -83,6 +84,54 @@ async function askForLinks(screen: Screen): Promise<string[] | undefined> {
   return answer === 'quit' ? undefined : answer;
 }
 
+/** What reading some links came to: one result for each. */
+interface Reading {
+  results: PromiseSettledResult<VideoMeta>[];
+  /** The browser whose login a link was read with. */
+  logins: Record<string, string>;
+}
+
+/**
+ * Read the links again that Instagram only shows after logging in, with the
+ * login of a browser. Asks which one until it works or the user has enough.
+ */
+export async function readWithLogin(
+  urls: string[],
+  results: PromiseSettledResult<VideoMeta>[],
+  remembered: string | undefined,
+  steps: {
+    ask: (about: { needed: number; trouble?: string }) => Promise<string>;
+    read: (urls: string[], login: string) => Promise<PromiseSettledResult<VideoMeta>[]>;
+  },
+): Promise<Reading & { login?: string }> {
+  const locked = urls.filter((_, i) => reasonOf(results[i]!) instanceof LoginNeeded);
+  let login = remembered;
+  let trouble: string | undefined;
+
+  while (locked.length > 0 && login !== 'none') {
+    login ??= await steps.ask({ needed: locked.length, trouble });
+    if (login === 'none') break;
+    const source = login;
+    const again = await steps.read(locked, source);
+    const isUseless = again.every((result) => reasonOf(result) instanceof LoginNeeded);
+    if (!isUseless) {
+      const opened = locked.filter((_, i) => again[i]!.status === 'fulfilled');
+      return {
+        results: results.map((result, i) => again[locked.indexOf(urls[i]!)] ?? result),
+        logins: Object.fromEntries(opened.map((url) => [url, source])),
+        login: opened.length > 0 ? source : undefined,
+      };
+    }
+    trouble = (reasonOf(again[0]!) as Error).message;
+    login = undefined;
+  }
+  return { results, logins: {} };
+}
+
+function reasonOf(result: PromiseSettledResult<VideoMeta>): unknown {
+  return result.status === 'rejected' ? result.reason : undefined;
+}
+
 /**
  * Read what each link points to, `{}` where that fails. When every link fails
  * because no JS runtime could solve YouTube's challenge, offer to install Deno
@@ -92,21 +141,39 @@ async function readLinks(
   screen: Screen,
   ytDlp: YTDlpWrapInstance,
   urls: string[],
-): Promise<VideoMeta[]> {
-  const message = urls.length === 1 ? 'Reading the link…' : `Reading ${urls.length} links…`;
+  remembered: string | undefined,
+): Promise<{ metas: VideoMeta[]; logins: Record<string, string>; login?: string }> {
+  const count = (links: string[]) => (links.length === 1 ? 'the link' : `${links.length} links`);
+  const read = (links: string[], login?: string) => {
+    const source = login ? ` with the login from ${browserName(login)}` : '';
+    return busy(screen, `Reading ${count(links)}${source}…`, () =>
+      Promise.allSettled(links.map((url) => fetchMetadata(ytDlp, url, { login }))),
+    );
+  };
 
   for (let attempt = 0; ; attempt++) {
-    const results = await busy(screen, message, () =>
-      Promise.allSettled(urls.map((url) => fetchMetadata(ytDlp, url))),
-    );
+    const { results, logins, login } = await readWithLogin(urls, await read(urls), remembered, {
+      read,
+      ask: ({ needed, trouble }) => {
+        const form = new LoginForm({
+          browsers: installedBrowsers(),
+          links: urls.length,
+          needed,
+          trouble,
+        });
+        return screen.ask(
+          (size) => form.view(size),
+          (key) => form.key(key),
+          { mouse: true },
+        );
+      },
+    });
     if (results.some((r) => r.status === 'fulfilled')) {
-      return results.map((r) => (r.status === 'fulfilled' ? r.value : {}));
+      return { metas: results.map((r) => (r.status === 'fulfilled' ? r.value : {})), logins, login };
     }
 
     screen.close();
-    const reasons = results.map((r) =>
-      r.status === 'rejected' ? (r.reason as Error).message : '',
-    );
+    const reasons = results.map((r) => (reasonOf(r) as Error).message);
     const error = new Error([...new Set(reasons)].join('\n\n'));
     const needsRuntime = reasons.some((reason, i) => isJsRuntimeError(reason, urls[i]));
     if (attempt > 0 || !needsRuntime) throw error;
@@ -131,9 +198,22 @@ export async function runWizard(
     );
     const urls = links ?? (await askForLinks(screen));
     if (!urls) return undefined;
-    const metas = await readLinks(screen, ytDlp, urls);
-
     const preferences = await loadPreferences();
+    if (given.login === 'none' && preferences.login) {
+      delete preferences.login;
+      await savePreferences(preferences);
+    }
+    const { metas, logins, login } = await readLinks(
+      screen,
+      ytDlp,
+      urls,
+      given.login ?? preferences.login,
+    );
+    if (login && login !== preferences.login) {
+      preferences.login = login;
+      await savePreferences(preferences);
+    }
+
     const form = new SettingsForm({
       urls,
       metas,
@@ -142,7 +222,7 @@ export async function runWizard(
         given.outputDir ?? preferences.outputDir ?? join(homedir(), 'Downloads'),
       loadPlaylist: (url) => fetchMetadata(ytDlp, url, { wholePlaylist: true }),
       onChange: screen.redraw,
-      commandFor,
+      commandFor: (answers) => commandFor({ ...answers, logins }),
     });
     const outcome = await screen.ask(
       (size) => form.view(size),
@@ -151,7 +231,7 @@ export async function runWizard(
     );
     if (outcome === 'quit') return undefined;
 
-    const answers = form.answers();
+    const answers = { ...form.answers(), logins };
     // A folder given for this run only shouldn't become the usual one.
     if (answers.outputDir !== given.outputDir) {
       await savePreferences({ ...preferences, outputDir: answers.outputDir });

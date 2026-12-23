@@ -7,10 +7,14 @@
 - Photos from Instagram: links to a photo, and the photos in a post that mixes
   them with videos. They are saved in full size, as
   `Photo by nasa DWvJ_gKDaHz.jpg`.
-
 - A post with several photos or videos shows them in a list, all ticked, so you
   can leave some out. This works for Instagram and for any other site where one
   link holds several videos without links of their own.
+- Instagram posts that only open after logging in, such as age-restricted reels.
+  easy-ytdlp asks which browser you are logged in with, uses that login and
+  remembers the choice. `--login-from chrome` answers in advance, and
+  `--login-from none` turns it off again. The login is only used for posts that
+  don't open without it.
 
 ### Changed
 

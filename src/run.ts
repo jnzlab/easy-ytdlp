@@ -26,6 +26,8 @@ export interface RunOptions {
   heading?: string;
   /** What has been read about the links already. */
   metas?: Map<string, VideoMeta>;
+  /** Links that can't be downloaded, and why, where that is known already. */
+  hopeless?: Map<string, string>;
 }
 
 /** The addresses of Instagram's files stop working after a while. */
@@ -62,7 +64,7 @@ async function resolveSubtitles(
   }
 
   try {
-    const meta = await fetchMetadata(ytDlp, url);
+    const meta = await fetchMetadata(ytDlp, url, { login: answers.logins?.[url] });
     if (meta._type === 'playlist') {
       note(
         'Only uploaded subtitles were fetched. To include auto-generated ones for a playlist, name the languages, e.g. --sub-langs en.',
@@ -182,12 +184,21 @@ class Downloads {
         const { url, part } = job;
         const isPhotos = part?.kind === 'photo';
         progress.start(i);
+        const reason = options.hopeless?.get(url);
+        if (reason) {
+          progress.end(false);
+          failures.push({ job, message: reason });
+          continue;
+        }
         startedAt = Date.now();
         const subtitles = isPhotos
           ? answers.subtitles
           : await resolveSubtitles(this.ytDlp, url, answers, (text) => this.notes.add(text));
-        const flags = buildFlags({ ...answers, subtitles, urls: [url] }, part);
         const attempt = async (known?: VideoMeta) => {
+          // What is known already takes no login to download, and some systems
+          // ask for permission each time a browser's login is read.
+          const logins = known ? undefined : answers.logins;
+          const flags = buildFlags({ ...answers, subtitles, logins, urls: [url] }, part);
           progress.start(i);
           photos = 0;
           await runDownload(this.ytDlp, flags, {
@@ -195,6 +206,7 @@ class Downloads {
             onEvent: (event) => onEvent(event, job),
             signal: abort.signal,
             known,
+            login: logins?.[url],
           });
           // yt-dlp only warns about a photo it can't get.
           const missing = isPhotos ? part.names.length - photos : 0;
