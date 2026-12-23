@@ -452,6 +452,34 @@ describe('command-line options', () => {
   });
 });
 
+describe('settings for a photo', () => {
+  const POST = 'https://www.instagram.com/p/DWvJ_gKDaHz/';
+  const photo: VideoMeta = {
+    extractor_key: 'Instagram',
+    title: 'Photo by nasa',
+    uploader: 'NASA',
+    formats: [],
+    thumbnails: [{ url: 'https://example.com/a.jpg' }],
+  };
+
+  it('asks nothing that only makes sense for a video', () => {
+    const { screen, press, button, line, form } = open(POST, photo, { given: { mode: 'audio' } });
+    expect(screen().join('\n')).toContain('NASA · 1 photo · instagram.com');
+    expect(button()).toContain('Download 1 photo');
+    expect(line('File name')).toContain('<Title>');
+    expect(screen().join('\n')).not.toMatch(/Quality|Subtitles|Extras|Audio/);
+    expect(form.answers().posts![POST]).toMatchObject([{ kind: 'photo', names: ['Photo by nasa'] }]);
+    expect(press('enter')).toBe('start');
+  });
+
+  it('keeps the video settings when another link needs them', () => {
+    const { line, form } = open(POST, photo, { urls: [POST, VIDEO], metas: [photo, video] });
+    expect(line('Quality')).toContain('1080p');
+    expect(form.answers().posts![POST]).toHaveLength(1);
+    expect(form.answers().posts![VIDEO]).toBeUndefined();
+  });
+});
+
 describe('the drawing', () => {
   it('fits any window', () => {
     const long: VideoMeta = {

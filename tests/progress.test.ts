@@ -10,7 +10,7 @@ const MB = 1_000_000;
 
 function run(urls: string[], heading?: string) {
   const titles = new Map(urls.map((url) => [url, `Title ${url}`]));
-  const progress = new DownloadProgress({ urls, titles, heading, details: '1080p · to ~/x' }, theme);
+  const progress = new DownloadProgress({ jobs: urls.map((url) => ({ url })), titles, heading, details: '1080p · to ~/x' }, theme);
   return {
     progress,
     send: (...events: DownloadEvent[]) => events.forEach((event) => progress.handle(event)),

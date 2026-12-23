@@ -132,6 +132,34 @@ describe('error messages', () => {
   });
 });
 
+describe('Instagram errors', () => {
+  const explain = async (errorMessage: string) => {
+    const { ytDlp } = makeFakeYtDlp([{ exit: 'error', errorMessage }]);
+    const url = 'https://www.instagram.com/p/DWvJ_gKDaHz/';
+    return runDownload(ytDlp, [url], { url }).then(
+      () => '',
+      (err: Error) => err.message,
+    );
+  };
+
+  it('says when there is nothing but photos', async () => {
+    for (const reason of ['There is no video in this post', 'No video formats found!']) {
+      expect(await explain(`ERROR: [Instagram] x: ${reason}`)).toMatch(/only has photos/);
+    }
+  });
+
+  it('explains a post that is not shown to visitors', async () => {
+    for (const reason of [
+      'Instagram sent an empty media response. Check if this post is accessible in your browser without being logged-in.',
+      'The webpage request was redirected to the login page. You have exceeded the rate-limit for accessing posts anonymously',
+    ]) {
+      const message = await explain(`ERROR: [Instagram] x: ${reason}`);
+      expect(message).toMatch(/private, age-restricted or removed/);
+      expect(message).toMatch(/try again/);
+    }
+  });
+});
+
 describe('runDownload with a partly failed playlist', () => {
   it('keeps the files that were saved and reports the error', async () => {
     // yt-dlp skips a dead playlist entry, saves the rest, and exits 1.
@@ -197,6 +225,26 @@ describe('fetchMetadata', () => {
       /^This video is unavailable/,
     );
     expect(calls[1]).not.toContain('--ignore-no-formats-error');
+  });
+
+  it('takes a photo for what it is', async () => {
+    const { ytDlp, calls } = makeFakeYtDlp([
+      {
+        exit: 'close',
+        meta: {
+          _type: 'video',
+          extractor_key: 'Instagram',
+          title: 'Video by nasa',
+          channel: 'nasa',
+          formats: [],
+          thumbnails: [{ url: 'https://example.com/a.jpg' }],
+        },
+      },
+    ]);
+    const meta = await fetchMetadata(ytDlp, 'https://www.instagram.com/p/DWvJ_gKDaHz/');
+    expect(meta.title).toBe('Photo by nasa');
+    // Asking again without the photo's own flags would only fail.
+    expect(calls).toHaveLength(1);
   });
 
   it('describes a playlist from any site without extracting every entry', async () => {

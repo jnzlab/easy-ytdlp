@@ -4,6 +4,8 @@ import type {
   AudioQuality,
   ContainerPref,
   FilenamePreset,
+  PlaylistMode,
+  PostPart,
   VideoQuality,
 } from './types.js';
 
@@ -17,8 +19,12 @@ const FILENAME_TEMPLATES: Record<FilenamePreset, string> = {
  * What sets a video apart from others with the same title, for its name.
  * Instagram has no titles, so yt-dlp calls every video "Video by <account>".
  */
-function identity(answers: Answers): string {
-  return answers.urls.every(isInstagramUrl) ? ' %(id)s' : '';
+function identity(answers: Answers, part?: PostPart): string {
+  const isInstagram = answers.urls.every(isInstagramUrl);
+  if (part?.isNumbered) {
+    return `${isInstagram ? ' %(playlist_id)s-' : ' '}%(playlist_index)02d`;
+  }
+  return isInstagram ? ' %(id)s' : '';
 }
 
 /**
@@ -48,6 +54,34 @@ function variant(answers: Answers): string {
     default:
       return '';
   }
+}
+
+/** Which items of a post to get. */
+function positionFlags(part: PostPart | undefined): string[] {
+  return part?.positions ? ['-I', part.positions.join(',')] : [];
+}
+
+/**
+ * Flags for the photos of a post. To yt-dlp, a photo is a video without any
+ * formats that does have a thumbnail: the photo itself, in full size.
+ */
+function photoFlags(answers: Answers, part: PostPart): string[] {
+  const template = FILENAME_TEMPLATES[answers.filenamePreset]
+    // yt-dlp's title says "Video by".
+    .replace('%(title)s', 'Photo by %(channel,uploader)s');
+  return [
+    '--ignore-no-formats-error',
+    '--skip-download',
+    '--write-thumbnail',
+    ...positionFlags(part),
+    '-P',
+    answers.outputDir,
+    '-o',
+    `${template}${identity(answers, part)}.%(ext)s`,
+    '--print',
+    'after_video:%(thumbnails.-1.filepath)s',
+    ...answers.urls,
+  ];
 }
 
 function audioQualityValue(q: AudioQuality | undefined): string {
@@ -95,10 +129,12 @@ function containerFlags(container: ContainerPref | undefined): string[] {
 }
 
 /**
- * Maps collected interactive answers to a plain yt-dlp CLI flag array.
+ * Maps collected interactive answers to a plain yt-dlp CLI flag array, for a
+ * link or for one part of a post.
  * Pure function — same answers always produce the same flags.
  */
-export function buildFlags(answers: Answers): string[] {
+export function buildFlags(answers: Answers, part?: PostPart): string[] {
+  if (part?.kind === 'photo') return photoFlags(answers, part);
   const flags: string[] = [];
 
   switch (answers.mode) {
@@ -170,13 +206,14 @@ export function buildFlags(answers: Answers): string[] {
     }
   }
 
-  // Playlist handling
-  switch (answers.playlist.kind) {
+  // Playlist handling. For a post, the options have been applied to its parts.
+  const playlist: PlaylistMode = part ? { kind: 'auto' } : answers.playlist;
+  switch (playlist.kind) {
     case 'auto':
     case 'chosen':
       // Only affects a URL that names a video AND a playlist; a link to a
       // playlist itself still downloads in full.
-      flags.push('--no-playlist');
+      flags.push('--no-playlist', ...positionFlags(part));
       break;
     case 'single':
       // `--no-playlist` alone would still download every entry of a playlist,
@@ -191,14 +228,14 @@ export function buildFlags(answers: Answers): string[] {
       flags.push(
         '--yes-playlist',
         '-I',
-        `${answers.playlist.start}:${answers.playlist.stop}`,
+        `${playlist.start}:${playlist.stop}`,
       );
       break;
   }
 
   // Output path + filename template
   flags.push('-P', answers.outputDir);
-  const name = FILENAME_TEMPLATES[answers.filenamePreset] + identity(answers) + variant(answers);
+  const name = FILENAME_TEMPLATES[answers.filenamePreset] + identity(answers, part) + variant(answers);
   flags.push('-o', `${name}.%(ext)s`);
 
   // Extras

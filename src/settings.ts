@@ -15,6 +15,7 @@ import {
   type PlaylistEntry,
 } from './media.js';
 import type { Presets } from './options.js';
+import { countItems, postItems, postParts, wantedItems, type PostItem } from './post.js';
 import {
   clickable,
   header,
@@ -111,6 +112,8 @@ export class SettingsForm {
   /** The first link that could be read; playlist and subtitle choices are about it. */
   private readonly url: string;
   private readonly meta: VideoMeta;
+  /** What the links that are posts hold, such as Instagram's. */
+  private readonly posts = new Map<string, PostItem[]>();
 
   private readonly values: Partial<Record<ChoiceId, string>>;
   private readonly ticked: Record<ListId | 'extras', Set<string>>;
@@ -143,7 +146,11 @@ export class SettingsForm {
     );
     this.url = input.urls[primary]!;
     this.meta = input.metas[primary] ?? {};
-    if (this.meta._type === 'playlist') this.setList(this.meta);
+    input.urls.forEach((url, i) => {
+      const items = postItems(input.metas[i] ?? {});
+      if (items.length > 0) this.posts.set(url, items);
+    });
+    if (this.isPlaylist && this.meta._type === 'playlist') this.setList(this.meta);
 
     const { playlist, videoQuality, subtitleMode } = given;
     this.values = {
@@ -181,13 +188,25 @@ export class SettingsForm {
       ),
       outputDir: new TextInput(shortPath(input.outputDir)),
     };
-    this.focus = this.isPlaylist ? 'playlist' : 'quality';
+    this.focus = this.isPlaylist ? 'playlist' : this.hasVideos ? 'quality' : 'filename';
   }
 
   // ---- What is being downloaded -------------------------------------------
 
   private get isPlaylist(): boolean {
-    return isPlaylistUrl(this.url, this.meta);
+    return !this.posts.has(this.url) && isPlaylistUrl(this.url, this.meta);
+  }
+
+  /** Whether there is anything besides photos. */
+  private get hasVideos(): boolean {
+    return this.input.urls.some(
+      (url) => this.posts.get(url)?.some((item) => item.kind === 'video') ?? true,
+    );
+  }
+
+  /** The items to get from a link that is a post. */
+  private chosenItems(url: string): PostItem[] {
+    return wantedItems(this.posts.get(url) ?? [], { ...this.given, mode: this.mode() });
   }
 
   private setList(list: VideoMeta): void {
@@ -203,7 +222,12 @@ export class SettingsForm {
   /** Metadata of the videos to download, where it is known: not for playlists. */
   private videos(): VideoMeta[] {
     const scope = this.scope();
-    return scope === 'auto' || scope === 'single' ? this.input.metas : [];
+    if (this.isPlaylist && scope !== 'single') return [];
+    return this.input.urls.flatMap((url, i) =>
+      this.posts.has(url)
+        ? this.chosenItems(url).flatMap(({ kind, meta }) => (kind === 'video' ? meta : []))
+        : this.input.metas[i]!,
+    );
   }
 
   private async load(): Promise<void> {
@@ -295,8 +319,8 @@ export class SettingsForm {
 
   private rows(): Row[] {
     const mode = this.mode();
-    const hasVideo = mode === 'video' || mode === 'video-only';
-    const isMedia = hasVideo || mode === 'audio';
+    const hasVideo = this.hasVideos && (mode === 'video' || mode === 'video-only');
+    const isMedia = hasVideo || (this.hasVideos && mode === 'audio');
     const rows: Row[] = [];
     const choice = (id: ChoiceId, label: string, options: Option[]) =>
       rows.push({ kind: 'choice', id, label, options });
@@ -319,13 +343,15 @@ export class SettingsForm {
       }
     }
 
-    choice('mode', 'Download', [
-      { value: 'video', label: 'Video' },
-      { value: 'audio', label: 'Audio' },
-      { value: 'video-only', label: 'Video without sound' },
-      { value: 'subs-only', label: 'Subtitles' },
-      { value: 'thumbnail-only', label: 'Thumbnail' },
-    ]);
+    if (this.hasVideos) {
+      choice('mode', 'Download', [
+        { value: 'video', label: 'Video' },
+        { value: 'audio', label: 'Audio' },
+        { value: 'video-only', label: 'Video without sound' },
+        { value: 'subs-only', label: 'Subtitles' },
+        { value: 'thumbnail-only', label: 'Thumbnail' },
+      ]);
+    }
 
     if (hasVideo) {
       choice('quality', 'Quality', this.qualityOptions());
@@ -336,7 +362,7 @@ export class SettingsForm {
         { value: 'webm', label: 'WebM' },
       ]);
     }
-    if (mode === 'audio') {
+    if (mode === 'audio' && isMedia) {
       const size = this.size({ video: false });
       choice('audioFormat', 'Format', [
         ...SOUND_FORMATS,
@@ -351,7 +377,7 @@ export class SettingsForm {
       ]);
     }
 
-    if (mode !== 'thumbnail-only') {
+    if (mode !== 'thumbnail-only' && this.hasVideos) {
       choice('subtitles', mode === 'subs-only' ? 'Languages' : 'Subtitles', this.subtitleOptions());
       const picked = this.value('subtitles');
       if (picked === 'choose') {
@@ -384,7 +410,8 @@ export class SettingsForm {
 
     rows.push({ kind: 'text', id: 'outputDir', label: 'Save to' });
 
-    if (this.showMore) {
+    // Photos have so few settings that there is no need to hide any.
+    if (this.showMore || !this.hasVideos) {
       choice('filename', 'File name', [
         { value: 'title', label: 'Title' },
         { value: 'title-channel', label: 'Title and channel' },
@@ -407,7 +434,8 @@ export class SettingsForm {
   }
 
   private mode(): MediaMode {
-    return (this.values.mode ?? 'video') as MediaMode;
+    // Photos come as they are, whatever was asked for on the command line.
+    return (this.hasVideos && this.values.mode ? this.values.mode : 'video') as MediaMode;
   }
 
   /** The chosen option of a row, which may not have been touched yet. */
@@ -660,6 +688,9 @@ export class SettingsForm {
         url === this.url && scope === 'choose' ? chosen.map((entry) => entry.url) : [url],
       ),
       uprightUrls: this.input.urls.filter((_, i) => isUpright(this.input.metas[i] ?? {})),
+      posts: Object.fromEntries(
+        [...this.posts].map(([url, items]) => [url, postParts(items, this.chosenItems(url))]),
+      ),
       mode,
       videoQuality:
         quality === undefined || quality === 'best' ? quality : { height: Number(quality) },
@@ -692,6 +723,13 @@ export class SettingsForm {
 
   // ---- Drawing -------------------------------------------------------------
 
+  /** How much a link holds, e.g. "3:33", "8 videos · 1h 2m 5s" or "5 photos". */
+  private lengthOf(meta: VideoMeta): string {
+    const items = postItems(meta);
+    if (items.length > 0) return countItems(items);
+    return meta._type === 'playlist' ? playlistSize(meta) : formatDuration(meta.duration);
+  }
+
   private title(): { title: string; details: string[] } {
     const { urls, metas } = this.input;
     const unread = metas.filter((meta) => Object.keys(meta).length === 0).length;
@@ -702,12 +740,7 @@ export class SettingsForm {
     if (urls.length > 1) {
       const known = metas.filter((meta) => meta.title);
       const shown = known.slice(0, 4).map((meta) =>
-        [
-          truncate(meta.title!, 60),
-          meta._type === 'playlist' ? playlistSize(meta) : formatDuration(meta.duration),
-        ]
-          .filter(Boolean)
-          .join(' · '),
+        [truncate(meta.title!, 60), this.lengthOf(meta)].filter(Boolean).join(' · '),
       );
       const rest = known.length - shown.length;
       return {
@@ -719,11 +752,9 @@ export class SettingsForm {
     const scope = this.scope();
     const meta = scope !== 'auto' && scope !== 'single' && this.list ? this.list : this.meta;
     const site = new URL(this.url).hostname.replace(/^www\./, '');
-    const length =
-      meta._type === 'playlist' ? playlistSize(meta) : formatDuration(meta.duration);
     return {
       title: meta.title ?? this.url,
-      details: [[meta.uploader, length, site].filter(Boolean).join(' · ')],
+      details: [[meta.uploader, this.lengthOf(meta), site].filter(Boolean).join(' · ')],
     };
   }
 
@@ -935,8 +966,10 @@ export class SettingsForm {
             ...(row?.kind === 'text'
               ? []
               : ([
-                  ['m', this.showMore ? 'less' : 'more'],
-                  ...(this.showMore && this.input.commandFor ? [['c', 'command']] : []),
+                  ...(this.hasVideos ? [['m', this.showMore ? 'less' : 'more']] : []),
+                  ...((this.showMore || !this.hasVideos) && this.input.commandFor
+                    ? [['c', 'command']]
+                    : []),
                 ] as [string, string][])),
             ['esc', 'quit'],
           ];
@@ -969,6 +1002,12 @@ export class SettingsForm {
     if (this.isPlaylist && scope === 'range') {
       const range = this.range();
       return range ? `Download videos ${range.start}-${range.stop}` : 'Download';
+    }
+
+    const chosen = this.input.urls.flatMap((url) => this.chosenItems(url));
+    const isPosts = this.posts.size === this.input.urls.length;
+    if (isPosts && chosen.some((item) => item.kind === 'photo')) {
+      return `Download ${countItems(chosen)}`;
     }
 
     const quality = this.value('quality');

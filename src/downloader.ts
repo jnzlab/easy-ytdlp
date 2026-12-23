@@ -3,6 +3,8 @@ import { StringDecoder } from 'node:string_decoder';
 import type { VideoMeta } from './types.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
 import { ffmpegInstallHint } from './ffmpeg.js';
+import { isInstagramUrl } from './media.js';
+import { isPhoto } from './post.js';
 import { youtubeCompatFlags } from './youtube-compat.js';
 import { isJsRuntimeError } from './deno.js';
 
@@ -15,7 +17,8 @@ export type DownloadEvent =
   | { type: 'stream-done'; bytes?: number }
   /** Work after downloading, such as joining picture and sound. */
   | { type: 'step'; label: string }
-  | { type: 'saved'; path: string };
+  /** `isOld` when the file was there before, where that is known. */
+  | { type: 'saved'; path: string; isOld?: boolean; bytes?: number };
 
 const VIDEO_TAG = 'easy-ytdlp:video ';
 const PROGRESS_TAG = 'easy-ytdlp:progress ';
@@ -127,6 +130,19 @@ function humanizeError(raw: string, url = ''): string {
     ].join('\n');
   }
 
+  if (isInstagramUrl(url)) {
+    if (/no video (?:in this post|formats found)/.test(lower)) {
+      return 'This post only has photos, so there is no video or sound to save.';
+    }
+    if (/empty media response|rate-limit|registered users|login required|not granting access/.test(lower)) {
+      return [
+        'Instagram did not show this post to easy-ytdlp, which visits without logging in.',
+        '',
+        'The post may be private, age-restricted or removed. If it opens in a private browser window, Instagram is limiting your connection: wait a while, then try again.',
+      ].join('\n');
+    }
+  }
+
   if (forbidden) {
     return `The site refused the download (HTTP 403). It may need a login, or block automated downloads.\n\nyt-dlp said: ${said}`;
   }
@@ -205,6 +221,7 @@ export async function fetchMetadata(
     const args = metadataArgs(url, options.wholePlaylist ?? false);
     const meta = JSON.parse(await ytDlp.execPromise(args)) as VideoMeta | null;
     if (!meta) throw new Error('yt-dlp returned no information for this URL.');
+    if (isPhoto(meta)) return { ...meta, title: `Photo by ${meta.channel ?? meta.uploader}` };
     if (meta._type !== 'playlist') {
       // A removed or private video still gets a made-up title when missing
       // formats are ignored. Asking strictly fails with the actual reason.

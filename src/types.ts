@@ -36,6 +36,17 @@ export type PlaylistMode =
   /** Picked from the list; `Answers.urls` holds each video's own link. */
   | { kind: 'chosen'; count: number; total: number };
 
+/** The photos, or the videos, to get from a post that holds either or both. */
+export interface PostPart {
+  kind: 'photo' | 'video';
+  /** What to call each item while downloading. */
+  names: string[];
+  /** Their places in the post, counted from 1; left out for the whole post. */
+  positions?: number[];
+  /** The items share a title, so their file names need a number. */
+  isNumbered: boolean;
+}
+
 /** Filename template preset (plain-English choices). */
 export type FilenamePreset = 'title' | 'title-channel' | 'title-date';
 
@@ -44,6 +55,8 @@ export interface Answers {
   urls: string[];
   /** Those known to be taller than wide, whose resolution is their width. */
   uprightUrls?: string[];
+  /** What to get from the links that are posts, such as Instagram's. */
+  posts?: Record<string, PostPart[]>;
   mode: MediaMode;
   videoQuality?: VideoQuality;
   container?: ContainerPref;
@@ -90,6 +103,9 @@ export interface VideoMeta {
   title?: string;
   duration?: number;
   uploader?: string;
+  channel?: string;
+  /** The part of yt-dlp that read it, e.g. "Youtube". */
+  extractor_key?: string;
   webpage_url?: string;
   _type?: string;
   playlist?: string | null;

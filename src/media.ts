@@ -63,9 +63,15 @@ const hasVideo = (f: VideoFormat) =>
  */
 const resolutionOf = (f: VideoFormat) => Math.min(f.height!, f.width ?? f.height!);
 
-/** Whether a video is taller than wide. */
+/** Whether a video, or every video of a post, is taller than wide. */
 export function isUpright(meta: VideoMeta): boolean {
-  return (meta.formats ?? []).some((f) => hasVideo(f) && (f.width ?? 0) > 0 && f.height! > f.width!);
+  const videos = (meta.entries ?? [meta]).filter((video) => video.formats?.length);
+  return (
+    videos.length > 0 &&
+    videos.every((video) =>
+      video.formats!.some((f) => hasVideo(f) && (f.width ?? 0) > 0 && f.height! > f.width!),
+    )
+  );
 }
 
 /** Unique resolutions from formats that have video, highest first. */
@@ -219,7 +225,11 @@ export function playlistSize(meta: VideoMeta): string {
 
 /** One line about the choices made, e.g. "1080p · to ~/Downloads". */
 export function describeAnswers(answers: Answers): string {
-  const { mode, videoQuality, audioFormat, playlist } = answers;
+  const { mode, videoQuality, audioFormat, playlist, posts } = answers;
+  const jobs = answers.urls.flatMap((url) => posts?.[url] ?? [undefined]);
+  if (jobs.length > 0 && jobs.every((part) => part?.kind === 'photo')) {
+    return `Full size · to ${shortPath(answers.outputDir)}`;
+  }
   const quality = typeof videoQuality === 'object' ? videoQuality.height : videoQuality;
   const what = {
     video: quality === 'best' || !quality ? 'Best quality' : `${quality}p`,

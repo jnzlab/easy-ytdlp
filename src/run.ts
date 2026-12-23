@@ -1,13 +1,15 @@
+import { closeSync, existsSync, openSync, readSync, renameSync, statSync } from 'node:fs';
 import { buildFlags, wantsAllLanguages } from './builder.js';
 import { isJsRuntimeError, offerDenoInstall } from './deno.js';
 import { fetchMetadata, runDownload, type DownloadEvent } from './downloader.js';
 import { availableSubtitleLangs, defaultAutoCaptions, describeAnswers, shortPath } from './media.js';
+import { jobsFor, type Job } from './post.js';
 import { DownloadProgress } from './progress.js';
 import { Screen, theme } from './terminal.js';
 import type { Answers } from './types.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
 
-type DownloadFailure = { url: string; message: string };
+type DownloadFailure = { job: Job; message: string };
 
 export interface RunOptions {
   /** False when nobody is there to answer questions. */
@@ -57,6 +59,36 @@ async function resolveSubtitles(
   }
 }
 
+/** The file type of a picture, going by how the file starts. */
+function pictureType(path: string): string | undefined {
+  const start = Buffer.alloc(12);
+  const file = openSync(path, 'r');
+  readSync(file, start);
+  closeSync(file);
+  if (start.toString('latin1', 0, 3) === '\xff\xd8\xff') return 'jpg';
+  if (start.toString('latin1', 1, 4) === 'PNG') return 'png';
+  if (start.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  return undefined;
+}
+
+/**
+ * Complete yt-dlp's report of a photo. It doesn't say whether the file was
+ * there before, and names the type after the link, which can end in ".heic"
+ * when Instagram really sends a JPEG.
+ */
+export function checkPhoto(path: string, startedAt: number): DownloadEvent & { type: 'saved' } {
+  const { mtimeMs, size } = statSync(path);
+  // Some file systems only keep the time to within two seconds.
+  if (mtimeMs < startedAt - 2000) return { type: 'saved', path, bytes: size, isOld: true };
+
+  const type = pictureType(path);
+  const named = path.replace(/\.\w+$/, `.${type}`);
+  if (!type || named === path) return { type: 'saved', path, bytes: size, isOld: false };
+  const isOld = existsSync(named);
+  renameSync(path, named);
+  return { type: 'saved', path: named, bytes: size, isOld };
+}
+
 /** Download links one after another, showing progress when there is a terminal. */
 class Downloads {
   /** Saved files, and whether each was there before. */
@@ -72,11 +104,11 @@ class Downloads {
   /**
    * Collects failures instead of throwing so one bad link never hides the rest.
    */
-  async run(urls: string[]): Promise<DownloadFailure[]> {
+  async run(jobs: Job[]): Promise<DownloadFailure[]> {
     const { answers, options } = this;
     const failures: DownloadFailure[] = [];
     const progress = new DownloadProgress({
-      urls,
+      jobs,
       titles: options.titles,
       heading: options.heading,
       details: describeAnswers(answers),
@@ -106,30 +138,52 @@ class Downloads {
 
     // yt-dlp says nothing when it finds a finished file and skips the download.
     let isSkipped = false;
-    const onEvent = (event: DownloadEvent) => {
+    let photos = 0;
+    let startedAt = 0;
+    const onEvent = (reported: DownloadEvent, { part }: Job) => {
+      let event = reported;
+      if (event.type === 'saved' && part?.kind === 'photo') {
+        event = checkPhoto(event.path, startedAt);
+        photos += 1;
+      }
       progress.handle(event);
       if (event.type === 'video') isSkipped = true;
       if (event.type === 'progress' || event.type === 'stream-done') isSkipped = false;
       if (event.type === 'saved' && !this.paths.has(event.path)) {
-        this.paths.set(event.path, isSkipped);
+        this.paths.set(event.path, event.isOld ?? isSkipped);
       }
-      if (event.type === 'video' && !screen) console.log(`Downloading ${event.title ?? ''}`);
+      if (event.type === 'video' && !screen) console.log(`Downloading ${progress.title}`);
     };
 
     try {
-      for (const [i, url] of urls.entries()) {
+      for (const [i, job] of jobs.entries()) {
+        const { url, part } = job;
+        const isPhotos = part?.kind === 'photo';
         progress.start(i);
-        const subtitles = await resolveSubtitles(this.ytDlp, url, answers, (text) =>
-          this.notes.add(text),
-        );
-        const flags = buildFlags({ ...answers, subtitles, urls: [url] });
+        photos = 0;
+        startedAt = Date.now();
+        const subtitles = isPhotos
+          ? answers.subtitles
+          : await resolveSubtitles(this.ytDlp, url, answers, (text) => this.notes.add(text));
+        const flags = buildFlags({ ...answers, subtitles, urls: [url] }, part);
         try {
-          await runDownload(this.ytDlp, flags, { url, onEvent, signal: abort.signal });
+          await runDownload(this.ytDlp, flags, {
+            url,
+            onEvent: (event) => onEvent(event, job),
+            signal: abort.signal,
+          });
+          // yt-dlp only warns about a photo it can't get.
+          const missing = isPhotos ? part.names.length - photos : 0;
+          if (missing > 0) {
+            throw new Error(
+              `${missing === 1 ? 'One photo' : `${missing} photos`} could not be downloaded. Try again in a while.`,
+            );
+          }
           progress.end(true);
         } catch (err) {
           progress.end(false);
           failures.push({
-            url,
+            job,
             message: err instanceof Error ? err.message : String(err),
           });
         }
@@ -165,20 +219,24 @@ export async function downloadAndReport(
   options: RunOptions = {},
 ): Promise<boolean> {
   const downloads = new Downloads(ytDlp, answers, options);
-  const showFailure = ({ url, message }: DownloadFailure) => {
+  const shown = new Set<string>();
+  const showFailure = ({ job: { url }, message }: DownloadFailure) => {
     const name = options.titles?.get(url) ?? url;
-    console.error(`${theme.bad('✗')} ${answers.urls.length > 1 ? `${name}\n` : ''}${message}\n`);
+    const text = `${theme.bad('✗')} ${answers.urls.length > 1 ? `${name}\n` : ''}${message}\n`;
+    // The photos and the videos of a post can fail for the same reason.
+    if (!shown.has(text)) console.error(text);
+    shown.add(text);
   };
 
-  let failures = await downloads.run(answers.urls);
+  let failures = await downloads.run(jobsFor(answers));
 
-  const needRuntime = failures.filter((f) => isJsRuntimeError(f.message, f.url));
+  const needRuntime = failures.filter((f) => isJsRuntimeError(f.message, f.job.url));
   if (needRuntime.length > 0) {
     failures.forEach(showFailure);
     failures = failures.filter((f) => !needRuntime.includes(f));
     const isInstalled = await offerDenoInstall({ canPrompt: options.canPrompt });
     const retried = isInstalled
-      ? await downloads.run(needRuntime.map((f) => f.url))
+      ? await downloads.run(needRuntime.map((f) => f.job))
       : needRuntime;
     if (isInstalled) retried.forEach(showFailure);
     failures = [...failures, ...retried];

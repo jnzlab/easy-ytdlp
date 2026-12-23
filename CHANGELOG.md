@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- Photos from Instagram: links to a photo, and the photos in a post that mixes
+  them with videos. They are saved in full size, as
+  `Photo by nasa DWvJ_gKDaHz.jpg`.
+
 ### Fixed
 
+- Instagram posts with a photo failed with "There is no video in this post".
+- An Instagram post that is not shown to visitors is explained in plain words.
 - Only one video per Instagram account could be saved to a folder. Instagram
   videos have no titles, so they all got the same name and every one after the
   first was skipped. Names now include the video's code, such as

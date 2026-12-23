@@ -3,21 +3,23 @@ import * as p from '@clack/prompts';
 import { readFileSync } from 'node:fs';
 import { createYtDlp, updateBinary } from './binary.js';
 import { buildFlags, formatCommand } from './builder.js';
-import { progressFlags } from './downloader.js';
+import { fetchMetadata, progressFlags } from './downloader.js';
 import { ensureFfmpegIfNeeded } from './ffmpeg.js';
-import { describeAnswers, looksLikeUrl } from './media.js';
+import { describeAnswers, isInstagramUrl, isUpright, looksLikeUrl } from './media.js';
 import {
   answersFromOptions,
   OptionError,
   presetsFromOptions,
   type CliOptions,
 } from './options.js';
+import { jobsFor, postItems, postParts, wantedItems, type Job } from './post.js';
 import { downloadAndReport } from './run.js';
-import type { Answers } from './types.js';
+import type { Answers, PostPart } from './types.js';
 import { printError } from './terminal.js';
 import { showCommand } from './ui.js';
 import { runWizard } from './wizard.js';
 import { youtubeCompatFlags } from './youtube-compat.js';
+import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
 
 /** Read the version from package.json so it can never drift from npm. */
 function readCliVersion(): string {
@@ -33,19 +35,18 @@ function readCliVersion(): string {
 
 const CLI_VERSION = readCliVersion();
 
-function displayFlagsForAnswers(answers: Answers): string[] {
-  const urls =
-    answers.urls.length > 1 ? [answers.urls[0]!] : answers.urls;
-  return [
-    ...youtubeCompatFlags(),
-    ...progressFlags(),
-    ...buildFlags({ ...answers, urls }),
-  ];
-}
-
-/** The yt-dlp command for these answers; with several links, for the first. */
+/**
+ * The yt-dlp command for these answers; with several links, for the first. The
+ * photos and the videos of a post take a command each.
+ */
 function commandForAnswers(answers: Answers): string {
-  return formatCommand(displayFlagsForAnswers(answers));
+  const command = ({ url, part }: Job) =>
+    formatCommand([
+      ...youtubeCompatFlags(),
+      ...progressFlags(),
+      ...buildFlags({ ...answers, urls: [url] }, part),
+    ]);
+  return jobsFor({ ...answers, urls: answers.urls.slice(0, 1) }).map(command).join('\n\n');
 }
 
 function showCommandForAnswers(answers: Answers): void {
@@ -60,16 +61,41 @@ async function gateOnFfmpeg(
   answers: Answers,
   options: { canPrompt?: boolean } = {},
 ): Promise<void> {
+  if (jobsFor(answers).every((job) => job.part?.kind === 'photo')) return;
   if ((await ensureFfmpegIfNeeded(answers, options)) === 'abort') {
     console.log('Cancelled.');
     process.exit(0);
   }
 }
 
+/**
+ * Look at what Instagram links hold: yt-dlp needs other flags for photos, and
+ * the link doesn't say.
+ */
+async function withPosts(ytDlp: YTDlpWrapInstance, answers: Answers): Promise<Answers> {
+  const posts: Record<string, PostPart[]> = {};
+  const uprightUrls: string[] = [];
+  const read = async (url: string) => {
+    try {
+      const meta = await fetchMetadata(ytDlp, url);
+      const items = postItems(meta);
+      if (items.length > 0) posts[url] = postParts(items, wantedItems(items, answers));
+      if (isUpright(meta)) uprightUrls.push(url);
+    } catch {
+      // The download itself reports whatever is wrong with this link.
+    }
+  };
+  const urls = answers.urls.filter(isInstagramUrl);
+  if (urls.length > 0) console.log(urls.length === 1 ? 'Reading the post…' : 'Reading the posts…');
+  for (let i = 0; i < urls.length; i += 4) await Promise.all(urls.slice(i, i + 4).map(read));
+  return { ...answers, posts, uprightUrls };
+}
+
 /** Run with the given options and defaults, asking nothing. */
 async function runWithoutAsking(urls: string[], opts: CliOptions): Promise<void> {
-  const answers = answersFromOptions(urls, opts);
+  const wanted = answersFromOptions(urls, opts);
   const ytDlp = await createYtDlp({ onStatus: (message) => console.log(message) });
+  const answers = await withPosts(ytDlp, wanted);
   console.log(describeAnswers(answers));
   if (answers.showCommand) showCommandForAnswers(answers);
   await gateOnFfmpeg(answers, { canPrompt: false });

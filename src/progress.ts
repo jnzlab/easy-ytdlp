@@ -1,5 +1,6 @@
 import type { DownloadEvent } from './downloader.js';
 import { formatDuration, formatSize } from './media.js';
+import { countItems, type Job } from './post.js';
 import { header, hints, theme as defaultTheme, type Size, type Theme } from './terminal.js';
 import { spread, truncate } from './ui.js';
 
@@ -24,12 +25,12 @@ interface Item {
 /** Keeps track of a run of downloads, and draws it. */
 export class DownloadProgress {
   /** One link can stand for many videos, which turn up one at a time. */
-  private readonly links: { items: Item[]; expected: number }[];
+  private readonly links: { items: Item[]; at: number; expected: number }[];
   private current = 0;
 
   constructor(
     private readonly about: {
-      urls: string[];
+      jobs: Job[];
       titles?: Map<string, string>;
       /** Name of the whole, such as a playlist's title. */
       heading?: string;
@@ -38,10 +39,16 @@ export class DownloadProgress {
     },
     private readonly theme: Theme = defaultTheme,
   ) {
-    this.links = about.urls.map((url) => ({
-      items: [newItem(about.titles?.get(url) ?? url)],
-      expected: 1,
-    }));
+    this.links = about.jobs.map(({ url, part }) => {
+      const names = part?.names ?? [about.titles?.get(url) ?? url];
+      return { items: names.map(newItem), at: 0, expected: names.length };
+    });
+  }
+
+  /** What the current photo or video is called. */
+  get title(): string {
+    const link = this.links[this.current]!;
+    return link.items[link.at]!.title;
   }
 
   /** Begin with a link. */
@@ -53,23 +60,26 @@ export class DownloadProgress {
   /** The current link is finished with. */
   end(ok: boolean): void {
     const link = this.links[this.current]!;
-    const item = link.items.at(-1)!;
-    if (item.status === 'active') item.status = ok ? 'done' : 'failed';
+    for (const item of link.items) {
+      if (item.status === 'active' || item.status === 'waiting') item.status = ok ? 'done' : 'failed';
+    }
     link.expected = link.items.length;
   }
 
   handle(event: DownloadEvent): void {
     const link = this.links[this.current]!;
-    let item = link.items.at(-1)!;
+    let item = link.items[link.at]!;
 
     if (event.type === 'video') {
       if (item.isKnown) {
         if (item.status === 'active') item.status = 'done';
-        link.items.push((item = newItem('')));
+        link.at += 1;
+        item = link.items[link.at] ??= newItem('');
       }
       item.status = 'active';
       item.isKnown = true;
-      item.title = event.title ?? item.title;
+      // The items of a post have been given names already.
+      if (!this.about.jobs[this.current]!.part) item.title = event.title ?? item.title;
       item.bytes = event.bytes;
       link.expected = Math.max(link.items.length, event.count ?? 1);
       return;
@@ -94,7 +104,8 @@ export class DownloadProgress {
         break;
       case 'saved':
         item.status = 'done';
-        item.isOld = item.finished + item.downloaded === 0;
+        item.isOld = event.isOld ?? item.finished + item.downloaded === 0;
+        item.bytes ??= event.bytes;
         break;
     }
   }
@@ -106,14 +117,19 @@ export class DownloadProgress {
     const count = this.links.reduce((sum, link) => sum + link.expected, 0);
     const single = count === 1;
 
-    const { heading, details } = this.about;
+    const { heading, details, jobs } = this.about;
+    const parts = jobs.flatMap((job) => job.part ?? []);
+    const amount =
+      parts.length === jobs.length
+        ? countItems(parts.flatMap(({ kind, names }) => names.map(() => ({ kind }))))
+        : `${count} ${parts.some((part) => part.kind === 'photo') ? 'files' : 'videos'}`;
     // One video picked from a playlist goes by its own name.
     const title =
       single && (items[0]!.isKnown || !heading)
         ? items[0]!.title
-        : (heading ?? `${count} videos`);
+        : (heading ?? amount);
     const top = [
-      ...header(size, title, [single || !heading ? details : `${count} videos · ${details}`], t),
+      ...header(size, title, [single || !heading ? details : `${amount} · ${details}`], t),
       '',
     ];
 
