@@ -14,7 +14,7 @@ import {
 } from './options.js';
 import { jobsFor, postItems, postParts, wantedItems, type Job } from './post.js';
 import { downloadAndReport } from './run.js';
-import type { Answers, PostPart } from './types.js';
+import type { Answers, PostPart, VideoMeta } from './types.js';
 import { printError } from './terminal.js';
 import { showCommand } from './ui.js';
 import { runWizard } from './wizard.js';
@@ -72,12 +72,17 @@ async function gateOnFfmpeg(
  * Look at what Instagram links hold: yt-dlp needs other flags for photos, and
  * the link doesn't say.
  */
-async function withPosts(ytDlp: YTDlpWrapInstance, answers: Answers): Promise<Answers> {
+async function readPosts(
+  ytDlp: YTDlpWrapInstance,
+  answers: Answers,
+): Promise<{ answers: Answers; metas: Map<string, VideoMeta> }> {
+  const metas = new Map<string, VideoMeta>();
   const posts: Record<string, PostPart[]> = {};
   const uprightUrls: string[] = [];
   const read = async (url: string) => {
     try {
       const meta = await fetchMetadata(ytDlp, url);
+      metas.set(url, meta);
       const items = postItems(meta);
       if (items.length > 0) posts[url] = postParts(items, wantedItems(items, answers));
       if (isUpright(meta)) uprightUrls.push(url);
@@ -88,18 +93,18 @@ async function withPosts(ytDlp: YTDlpWrapInstance, answers: Answers): Promise<An
   const urls = answers.urls.filter(isInstagramUrl);
   if (urls.length > 0) console.log(urls.length === 1 ? 'Reading the post…' : 'Reading the posts…');
   for (let i = 0; i < urls.length; i += 4) await Promise.all(urls.slice(i, i + 4).map(read));
-  return { ...answers, posts, uprightUrls };
+  return { answers: { ...answers, posts, uprightUrls }, metas };
 }
 
 /** Run with the given options and defaults, asking nothing. */
 async function runWithoutAsking(urls: string[], opts: CliOptions): Promise<void> {
   const wanted = answersFromOptions(urls, opts);
   const ytDlp = await createYtDlp({ onStatus: (message) => console.log(message) });
-  const answers = await withPosts(ytDlp, wanted);
+  const { answers, metas } = await readPosts(ytDlp, wanted);
   console.log(describeAnswers(answers));
   if (answers.showCommand) showCommandForAnswers(answers);
   await gateOnFfmpeg(answers, { canPrompt: false });
-  if (!(await downloadAndReport(ytDlp, answers, { canPrompt: false }))) process.exit(1);
+  if (!(await downloadAndReport(ytDlp, answers, { canPrompt: false, metas }))) process.exit(1);
 }
 
 /** Let the user choose everything on the settings screen. */
@@ -119,10 +124,10 @@ async function runInteractive(
     console.log('Cancelled.');
     return;
   }
-  const { ytDlp, answers, titles, heading } = chosen;
+  const { ytDlp, answers, titles, heading, metas } = chosen;
   if (opts.showCommand) showCommandForAnswers(answers);
   await gateOnFfmpeg(answers);
-  if (!(await downloadAndReport(ytDlp, answers, { titles, heading }))) process.exit(1);
+  if (!(await downloadAndReport(ytDlp, answers, { titles, heading, metas }))) process.exit(1);
 }
 
 async function runUpdateBinary() {

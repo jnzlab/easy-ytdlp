@@ -160,6 +160,55 @@ describe('files of photos', () => {
       expect(printed).not.toContain('already there');
     });
 
+    it('are downloaded without visiting Instagram again', async () => {
+      const path = save('1.jpg', '\xff\xd8\xff');
+      const scenario = { exit: 'close' as const, stdout: `easy-ytdlp:video {}\n${path}` };
+      const answers = answersFor(photo);
+      const thumbnails = [{ id: '0', url: 'https://example.com/a.jpg' }];
+      const meta = { ...photo, uploader: 'Egg 🥚', thumbnails, epoch: Date.now() / 1000 };
+      const run = async (known: VideoMeta) => {
+        const { ytDlp, calls, inputs } = makeFakeYtDlp([scenario]);
+        await downloadAndReport(ytDlp, answers, { metas: new Map([[POST, known]]) });
+        return { args: calls[0]!, input: inputs[0]! };
+      };
+
+      const { args, input } = await run({ ...meta, requested_downloads: [] } as VideoMeta);
+      expect(args.slice(-2)).toEqual(['--load-info-json', '-']);
+      expect(args).not.toContain(POST);
+      expect(input).toMatch(/^[\x20-\x7e]+$/);
+      expect(JSON.parse(input)).toEqual({
+        ...meta,
+        thumbnails: [{ url: 'https://example.com/a.jpg' }],
+      });
+
+      // Too long ago: the addresses of the files may have expired.
+      const late = await run({ ...meta, epoch: meta.epoch - 5000 });
+      expect(late.args).toContain(POST);
+      expect(late.input).toBe('');
+    });
+
+    it('are tried again with the link when their addresses fail', async () => {
+      const path = save('1.jpg', '\xff\xd8\xff');
+      const { ytDlp, calls } = makeFakeYtDlp([
+        { exit: 'close', stdout: 'easy-ytdlp:video {}\nNA' },
+        { exit: 'close', stdout: `easy-ytdlp:video {}\n${path}` },
+      ]);
+      const metas = new Map([[POST, { ...photo, epoch: Date.now() / 1000 }]]);
+      expect(await downloadAndReport(ytDlp, answersFor(photo), { metas })).toBe(true);
+      expect(calls.map((args) => args.includes(POST))).toEqual([false, true]);
+      expect(printed).toContain(`${path}`);
+      expect(printed).not.toMatch(/could not|already there/);
+
+      // Asking again would not change this.
+      const none = makeFakeYtDlp([
+        { exit: 'error', errorMessage: 'ERROR: [Instagram] x: There is no video in this post' },
+      ]);
+      const audio = answersFor(photo, { mode: 'audio' });
+      expect(await downloadAndReport(none.ytDlp, audio, { metas })).toBe(false);
+      expect(none.calls).toHaveLength(1);
+      expect(printed).toContain('only has photos');
+    });
+
     it('are missed when yt-dlp could not get them', async () => {
       const path = save('1.jpg', '\xff\xd8\xff');
       const { ytDlp } = makeFakeYtDlp([

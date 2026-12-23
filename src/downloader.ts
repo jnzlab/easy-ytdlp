@@ -301,6 +301,27 @@ export function progressFlags(): string[] {
 }
 
 /**
+ * A description that yt-dlp gave earlier, in a form it can read back. ASCII
+ * only, because its standard input can have any encoding.
+ */
+export function knownInfo(meta: VideoMeta): string {
+  const json = JSON.stringify(meta, (key, value: unknown) => {
+    // About that earlier run, not about the video.
+    if (/^(?:__|requested_|_?filename$)/.test(key)) return undefined;
+    // yt-dlp takes the last picture for the best. It adds these ids after
+    // sorting, and would now sort by them as text: "9" after "13".
+    if (key === 'thumbnails' && Array.isArray(value)) {
+      return value.map((picture: object) => ({ ...picture, id: undefined }));
+    }
+    return value;
+  });
+  return json.replace(
+    /[\u0080-\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+/**
  * Run yt-dlp with the given flags and pass on what it reports. Rejects when
  * anything failed, even if a playlist's other videos were saved.
  */
@@ -312,6 +333,8 @@ export async function runDownload(
     onEvent?: (event: DownloadEvent) => void;
     /** Stops yt-dlp. */
     signal?: AbortSignal;
+    /** What is known about `url`, to download without visiting it again. */
+    known?: VideoMeta;
   } = {},
 ): Promise<void> {
   let lastError = '';
@@ -323,12 +346,24 @@ export async function runDownload(
       ...youtubeCompatFlags(),
       ...progressFlags(),
       ...REPORT_FLAGS,
-      ...flags,
+      ...(options.known
+        ? [
+            ...flags.filter((flag) => flag !== options.url),
+            '--no-clean-infojson', // would drop the items of a post
+            '--load-info-json',
+            '-',
+          ]
+        : flags),
     ]) as ReturnType<YTDlpWrapInstance['exec']> & {
       on(event: 'error', listener: (err: Error) => void): unknown;
       on(event: 'close', listener: (code: number | null) => void): unknown;
     };
     const proc = emitter.ytDlpProcess;
+    if (options.known) {
+      // If yt-dlp stops early, its exit says why.
+      proc?.stdin?.on('error', () => {});
+      proc?.stdin?.end(knownInfo(options.known));
+    }
     options.signal?.addEventListener('abort', () => proc?.kill?.('SIGINT'), { once: true });
 
     const handleLine = (line: string) => {

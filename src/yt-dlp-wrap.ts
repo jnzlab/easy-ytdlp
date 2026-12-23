@@ -18,6 +18,7 @@ export type YTDlpWrapInstance = {
   exec(args: string[]): {
     on(event: string, listener: (...args: never[]) => void): unknown;
     ytDlpProcess?: {
+      stdin?: NodeJS.WritableStream;
       stdout?: NodeJS.ReadableStream;
       stderr?: NodeJS.ReadableStream;
       kill?(signal?: NodeJS.Signals): boolean;

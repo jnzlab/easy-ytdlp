@@ -12,6 +12,11 @@
   can leave some out. This works for Instagram and for any other site where one
   link holds several videos without links of their own.
 
+### Changed
+
+- Instagram is visited once per link instead of again for the download. That
+  can save half a minute, and Instagram blocks visitors who come too often.
+
 ### Fixed
 
 - Instagram posts with a photo failed with "There is no video in this post".

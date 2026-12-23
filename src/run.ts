@@ -2,11 +2,17 @@ import { closeSync, existsSync, openSync, readSync, renameSync, statSync } from 
 import { buildFlags, wantsAllLanguages } from './builder.js';
 import { isJsRuntimeError, offerDenoInstall } from './deno.js';
 import { fetchMetadata, runDownload, type DownloadEvent } from './downloader.js';
-import { availableSubtitleLangs, defaultAutoCaptions, describeAnswers, shortPath } from './media.js';
+import {
+  availableSubtitleLangs,
+  defaultAutoCaptions,
+  describeAnswers,
+  isInstagramUrl,
+  shortPath,
+} from './media.js';
 import { jobsFor, type Job } from './post.js';
 import { DownloadProgress } from './progress.js';
 import { Screen, theme } from './terminal.js';
-import type { Answers } from './types.js';
+import type { Answers, VideoMeta } from './types.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
 
 type DownloadFailure = { job: Job; message: string };
@@ -18,6 +24,20 @@ export interface RunOptions {
   titles?: Map<string, string>;
   /** What the whole download is called, e.g. a playlist's title. */
   heading?: string;
+  /** What has been read about the links already. */
+  metas?: Map<string, VideoMeta>;
+}
+
+/** The addresses of Instagram's files stop working after a while. */
+const FRESH_SECONDS = 3600;
+
+/**
+ * What is known about an Instagram link, to spare a second visit. Instagram is
+ * slow, and turns away visitors without a login who come too often.
+ */
+function knownAbout(url: string, metas?: Map<string, VideoMeta>): VideoMeta | undefined {
+  const meta = isInstagramUrl(url) ? metas?.get(url) : undefined;
+  return meta?.epoch && Date.now() / 1000 - meta.epoch < FRESH_SECONDS ? meta : undefined;
 }
 
 /**
@@ -160,17 +180,19 @@ class Downloads {
         const { url, part } = job;
         const isPhotos = part?.kind === 'photo';
         progress.start(i);
-        photos = 0;
         startedAt = Date.now();
         const subtitles = isPhotos
           ? answers.subtitles
           : await resolveSubtitles(this.ytDlp, url, answers, (text) => this.notes.add(text));
         const flags = buildFlags({ ...answers, subtitles, urls: [url] }, part);
-        try {
+        const attempt = async (known?: VideoMeta) => {
+          progress.start(i);
+          photos = 0;
           await runDownload(this.ytDlp, flags, {
             url,
             onEvent: (event) => onEvent(event, job),
             signal: abort.signal,
+            known,
           });
           // yt-dlp only warns about a photo it can't get.
           const missing = isPhotos ? part.names.length - photos : 0;
@@ -179,6 +201,15 @@ class Downloads {
               `${missing === 1 ? 'One photo' : `${missing} photos`} could not be downloaded. Try again in a while.`,
             );
           }
+        };
+        try {
+          const known = knownAbout(url, options.metas);
+          await attempt(known).catch((err: Error) => {
+            // The addresses in it may have stopped working after all.
+            const isUnreachable = /http error|unable to download|could not be downloaded/i;
+            if (!known || !isUnreachable.test(err.message)) throw err;
+            return attempt();
+          });
           progress.end(true);
         } catch (err) {
           progress.end(false);

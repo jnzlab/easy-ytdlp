@@ -18,6 +18,8 @@ export interface WizardResult {
   /** Titles by link, for showing progress. */
   titles: Map<string, string>;
   heading?: string;
+  /** What was read about each link. */
+  metas: Map<string, VideoMeta>;
 }
 
 const SPINNER = [...'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'];
@@ -154,7 +156,13 @@ export async function runWizard(
     if (answers.outputDir !== given.outputDir) {
       await savePreferences({ ...preferences, outputDir: answers.outputDir });
     }
-    return { ytDlp, answers, titles: form.titles(), heading: form.heading() };
+    return {
+      ytDlp,
+      answers,
+      titles: form.titles(),
+      heading: form.heading(),
+      metas: new Map(urls.map((url, i) => [url, metas[i]!])),
+    };
   } finally {
     screen.close();
   }

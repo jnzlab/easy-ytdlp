@@ -106,6 +106,8 @@ export interface VideoMeta {
   channel?: string;
   /** The part of yt-dlp that read it, e.g. "Youtube". */
   extractor_key?: string;
+  /** When yt-dlp read it, in seconds. */
+  epoch?: number;
   webpage_url?: string;
   _type?: string;
   playlist?: string | null;

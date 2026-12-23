@@ -51,10 +51,13 @@ export class DownloadProgress {
     return link.items[link.at]!.title;
   }
 
-  /** Begin with a link. */
+  /** Begin with a link, or begin again. */
   start(index: number): void {
     this.current = index;
-    this.links[index]!.items[0]!.status = 'active';
+    const link = this.links[index]!;
+    link.at = 0;
+    link.items = link.items.map((item) => newItem(item.title));
+    link.items[0]!.status = 'active';
   }
 
   /** The current link is finished with. */

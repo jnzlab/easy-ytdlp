@@ -20,8 +20,11 @@ export type Scenario = {
 export function makeFakeYtDlp(scenarios: Scenario[]): {
   ytDlp: YTDlpWrapInstance;
   calls: string[][];
+  /** What each exec() call was sent on its standard input. */
+  inputs: string[];
 } {
   const calls: string[][] = [];
+  const inputs: string[] = [];
   let i = 0;
 
   const next = (): Scenario => scenarios[Math.min(i, scenarios.length - 1)]!;
@@ -33,11 +36,14 @@ export function makeFakeYtDlp(scenarios: Scenario[]): {
       i += 1;
 
       const emitter = new EventEmitter() as EventEmitter & {
-        ytDlpProcess?: { stdout: PassThrough; stderr: PassThrough };
+        ytDlpProcess?: { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough };
       };
       const stdout = new PassThrough();
       const stderr = new PassThrough();
-      emitter.ytDlpProcess = { stdout, stderr };
+      const stdin = new PassThrough();
+      const call = inputs.push('') - 1;
+      stdin.on('data', (chunk: Buffer) => (inputs[call] += chunk.toString()));
+      emitter.ytDlpProcess = { stdin, stdout, stderr };
 
       queueMicrotask(() => {
         // Real yt-dlp always newline-terminates its output lines.
@@ -74,5 +80,5 @@ export function makeFakeYtDlp(scenarios: Scenario[]): {
     },
   };
 
-  return { ytDlp: ytDlp as unknown as YTDlpWrapInstance, calls };
+  return { ytDlp: ytDlp as unknown as YTDlpWrapInstance, calls, inputs };
 }
