@@ -156,6 +156,14 @@ describe('Instagram errors', () => {
     }
   });
 
+  it('explains a post that is limited to some people', async () => {
+    const message = await explain(
+      "ERROR: [Instagram] x: This content isn't available to everyone: It can't be seen by certain audiences.",
+    );
+    expect(message).toMatch(/only shows this post to people who are logged in/);
+    expect(message).toMatch(/may open in your browser/);
+  });
+
   it('explains a post that is not shown to visitors', async () => {
     for (const reason of [
       'Instagram sent an empty media response. Check if this post is accessible in your browser without being logged-in.',

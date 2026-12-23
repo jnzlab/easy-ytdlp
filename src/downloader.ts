@@ -142,6 +142,13 @@ function humanizeError(raw: string, url = ''): string {
     if (/no video (?:in this post|formats found)/.test(lower)) {
       return 'This post only has photos, so there is no video or sound to save.';
     }
+    if (/available to everyone|certain audiences|restricted video/.test(lower)) {
+      return [
+        'Instagram only shows this post to people who are logged in, because it is limited by age or in some other way.',
+        '',
+        'It may open in your browser because you are logged in there. easy-ytdlp is not, so it cannot get this one.',
+      ].join('\n');
+    }
     if (/empty media response|rate-limit|registered users|login required|not granting access/.test(lower)) {
       return [
         'Instagram did not show this post to easy-ytdlp, which visits without logging in.',
