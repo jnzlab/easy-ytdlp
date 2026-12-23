@@ -1,3 +1,4 @@
+import { cookieSource } from './login.js';
 import { isInstagramUrl } from './media.js';
 import type {
   Answers,
@@ -58,7 +59,7 @@ function variant(answers: Answers): string {
 
 function loginFlags({ urls, logins }: Answers): string[] {
   const login = urls[0] && logins?.[urls[0]];
-  return login ? ['--cookies-from-browser', login] : [];
+  return login ? ['--cookies-from-browser', cookieSource(login)] : [];
 }
 
 /** Which items of a post to get. */

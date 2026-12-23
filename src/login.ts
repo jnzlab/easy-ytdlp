@@ -14,13 +14,15 @@ import { spread, textWidth, truncate, wrapText } from './ui.js';
 
 interface Browser {
   name: string;
+  /** The browser yt-dlp can read it as, where it does not know this one. */
+  readAs?: string;
   /** Folder of its data per system, the same ones yt-dlp looks in. */
   linux?: string[];
   darwin?: string[];
   win32?: string[];
 }
 
-/** The browsers whose logins yt-dlp can read. */
+/** The browsers whose logins yt-dlp can read, on the systems where it can. */
 const BROWSERS: Record<string, Browser> = {
   chrome: {
     name: 'Chrome',
@@ -61,6 +63,13 @@ const BROWSERS: Record<string, Browser> = {
     darwin: ['$CONFIG/Chromium'],
     win32: ['$LOCAL/Chromium/User Data'],
   },
+  // Not on a Mac: there it keeps its key under a name yt-dlp does not look for.
+  helium: {
+    name: 'Helium',
+    readAs: 'chromium',
+    linux: ['$CONFIG/net.imput.helium'],
+    win32: ['$LOCAL/imput/Helium/User Data'],
+  },
   opera: {
     name: 'Opera',
     linux: ['$CONFIG/opera'],
@@ -81,12 +90,22 @@ const BROWSERS: Record<string, Browser> = {
   },
 };
 
-export const LOGIN_SOURCES = Object.keys(BROWSERS);
+type System = 'linux' | 'darwin' | 'win32';
 
-/** Whether yt-dlp can take a login from this, e.g. "firefox" or "chrome:Profile 1". */
-export function isLoginSource(value: string): boolean {
-  const [, browser = ''] = /^(\w+)(?:\+\w+)?(?::.+)?$/.exec(value) ?? [];
-  return LOGIN_SOURCES.includes(browser);
+function systemOf(platform: string): System {
+  return platform === 'darwin' || platform === 'win32' ? platform : 'linux';
+}
+
+/** The browsers whose logins can be read on this kind of computer. */
+export function loginSources(platform: string = process.platform): string[] {
+  return Object.keys(BROWSERS).filter((id) => BROWSERS[id]![systemOf(platform)]);
+}
+
+const SOURCE_RE = /^(\w+)(\+\w+)?(?::(.+))?$/;
+
+/** Whether a login can be taken from this, e.g. "firefox" or "chrome:Profile 1". */
+export function isLoginSource(value: string, platform?: string): boolean {
+  return loginSources(platform).includes(SOURCE_RE.exec(value)?.[1] ?? '');
 }
 
 /** What to call it, e.g. "Chrome" for "chrome:Profile 1". */
@@ -94,32 +113,51 @@ export function browserName(source: string): string {
   return BROWSERS[/^\w+/.exec(source)?.[0] ?? '']?.name ?? source;
 }
 
+/** Where a browser may keep its data on this computer. */
+function dataFolders(id: string, platform: string, env: NodeJS.ProcessEnv): string[] {
+  const system = systemOf(platform);
+  const home = homedir();
+  const roots: Record<string, string | undefined> = {
+    $HOME: home,
+    $CONFIG:
+      system === 'darwin'
+        ? join(home, 'Library', 'Application Support')
+        : env.XDG_CONFIG_HOME || join(home, '.config'),
+    $LOCAL: env.LOCALAPPDATA,
+    $ROAMING: env.APPDATA,
+  };
+  return (BROWSERS[id]?.[system] ?? []).flatMap((folder) => {
+    const [root = '', ...rest] = folder.split('/');
+    return roots[root] ? [join(roots[root], ...rest)] : [];
+  });
+}
+
+/** What yt-dlp's `--cookies-from-browser` calls a login source. */
+export function cookieSource(
+  source: string,
+  platform: string = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const [, id = '', keyring = '', profile = ''] = SOURCE_RE.exec(source) ?? [];
+  const relative = BROWSERS[id]?.readAs;
+  const [folder] = dataFolders(id, platform, env);
+  if (!relative || !folder) return source;
+  const isPath = /[\\/]/.test(profile);
+  return `${relative}${keyring}:${isPath ? profile : join(folder, profile)}`;
+}
+
 /** The browsers on this computer, or every one there could be if none is found. */
 export function installedBrowsers(
-  system: string = process.platform,
+  platform: string = process.platform,
   env: NodeJS.ProcessEnv = process.env,
   exists: (path: string) => boolean = existsSync,
 ): string[] {
-  const os = system === 'darwin' || system === 'win32' ? system : 'linux';
-  const home = homedir();
-  const roots: Record<string, string> = {
-    $HOME: home,
-    $CONFIG:
-      os === 'darwin'
-        ? join(home, 'Library', 'Application Support')
-        : env.XDG_CONFIG_HOME || join(home, '.config'),
-    $LOCAL: env.LOCALAPPDATA ?? '',
-    $ROAMING: env.APPDATA ?? '',
-  };
-  const possible = Object.keys(BROWSERS).filter((id) => BROWSERS[id]![os]);
+  const possible = loginSources(platform);
   // On Windows, Chrome and its relatives lock their logins away.
-  if (os === 'win32') possible.sort((a, b) => Number(b === 'firefox') - Number(a === 'firefox'));
-  const found = possible.filter((id) =>
-    BROWSERS[id]![os]!.some((folder) => {
-      const [root = '', ...rest] = folder.split('/');
-      return roots[root] !== '' && exists(join(roots[root]!, ...rest));
-    }),
-  );
+  if (platform === 'win32') {
+    possible.sort((a, b) => Number(b === 'firefox') - Number(a === 'firefox'));
+  }
+  const found = possible.filter((id) => dataFolders(id, platform, env).some(exists));
   return found.length > 0 ? found : possible;
 }
 
@@ -163,24 +201,24 @@ export class LoginForm {
       key === 'esc' ? clickable(text, browsers.length + 1) : text,
     );
     const fits = textWidth(button) + textWidth(keys) + 2 <= columns;
-    const bottom = [
-      '',
-      t.dim('─'.repeat(columns)),
-      ...problem,
-      ...(fits ? [spread(button, keys, columns)] : [button, keys]),
-    ];
+    const buttons = fits ? [spread(button, keys, columns)] : [button, keys];
+    const rule = t.dim('─'.repeat(columns));
     const list = browsers.map((id, i) => {
       const name = ` ${browserName(id)} `;
       const isHere = i === this.at;
       return `${isHere ? t.accent('▸') : ' '} ${clickable(isHere ? t.active(name) : name, i)}`;
     });
-    const question = ['', truncate('Where are you logged in to Instagram?', columns), ''];
+    const question = truncate('Where are you logged in to Instagram?', columns);
 
-    // In a small window, the explanation goes first.
-    const isTight = top.length + question.length + list.length + bottom.length > size.rows;
-    return isTight
-      ? [top[2]!, ...question.slice(0, 2), ...list, ...bottom.slice(1)]
-      : [...top, ...question, ...list, ...bottom];
+    const whole = [...top, '', question, '', ...list, '', rule, ...problem, ...buttons];
+    if (whole.length <= size.rows) return whole;
+
+    // In a small window, the explanation goes first. Then the list scrolls.
+    const room = size.rows - 3 - buttons.length;
+    const reason = problem.slice(0, Math.max(1, room - list.length));
+    const shown = Math.max(1, room - reason.length);
+    const first = Math.max(0, this.at - shown + 1);
+    return [top[2]!, question, ...list.slice(first, first + shown), rule, ...reason, ...buttons];
   }
 
   /** Answers with a browser, or "none". */

@@ -14,7 +14,8 @@
   easy-ytdlp asks which browser you are logged in with, uses that login and
   remembers the choice. `--login-from chrome` answers in advance, and
   `--login-from none` turns it off again. The login is only used for posts that
-  don't open without it.
+  don't open without it. Works with Chrome, Firefox, Safari, Brave, Edge,
+  Chromium, Helium, Opera, Vivaldi and Whale.
 
 ### Changed
 

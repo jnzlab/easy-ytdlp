@@ -3,7 +3,13 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { buildFlags } from '../src/builder.js';
 import { fetchMetadata, LoginNeeded } from '../src/downloader.js';
-import { browserName, installedBrowsers, isLoginSource, LoginForm } from '../src/login.js';
+import {
+  browserName,
+  cookieSource,
+  installedBrowsers,
+  isLoginSource,
+  LoginForm,
+} from '../src/login.js';
 import { answersFromOptions, presetsFromOptions } from '../src/options.js';
 import { downloadAndReport } from '../src/run.js';
 import { createTheme, readZones } from '../src/terminal.js';
@@ -42,6 +48,49 @@ describe('login sources', () => {
     // Nothing found: offer all there could be.
     expect(installedBrowsers('linux', {}, () => false)).toContain('vivaldi');
     expect(installedBrowsers('linux', {}, () => false)).not.toContain('safari');
+  });
+});
+
+describe('Helium', () => {
+  const env = { XDG_CONFIG_HOME: '/c', LOCALAPPDATA: '/l' };
+
+  it('is read as Chromium, from its own folder', () => {
+    expect(cookieSource('helium', 'linux', env)).toBe('chromium:/c/net.imput.helium');
+    expect(cookieSource('helium', 'win32', env)).toBe('chromium:/l/imput/Helium/User Data');
+    expect(cookieSource('helium:Profile 4', 'linux', env)).toBe('chromium:/c/net.imput.helium/Profile 4');
+    expect(cookieSource('helium+gnomekeyring:/my/profile', 'linux', env)).toBe(
+      'chromium+gnomekeyring:/my/profile',
+    );
+    expect(browserName('helium:Profile 4')).toBe('Helium');
+  });
+
+  it('leaves the browsers alone that yt-dlp knows', () => {
+    for (const source of ['chrome', 'chromium:Profile 1', 'firefox::Work', 'brave+kwallet:x']) {
+      expect(cookieSource(source, 'linux', env)).toBe(source);
+    }
+  });
+
+  it('is offered where its logins can be read', () => {
+    const exists = (path: string) => path === '/c/net.imput.helium';
+    expect(installedBrowsers('linux', env, exists)).toEqual(['helium']);
+    expect(isLoginSource('helium:Profile 4', 'linux')).toBe(true);
+    expect(isLoginSource('helium', 'win32')).toBe(true);
+    expect(isLoginSource('helium', 'darwin')).toBe(false);
+    expect(installedBrowsers('darwin', env, () => true)).not.toContain('helium');
+    expect(isLoginSource('safari', 'darwin')).toBe(true);
+    expect(isLoginSource('safari', 'linux')).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'darwin')('reaches yt-dlp as Chromium', async () => {
+    const { ytDlp, calls } = makeFakeYtDlp([{ exit: 'error', errorMessage: LIMITED }]);
+    await expect(fetchMetadata(ytDlp, POST, { login: 'helium' })).rejects.toThrow(
+      /^Helium is not logged in[^]*several profiles/,
+    );
+    const answers = { ...answersFromOptions([POST], {}), logins: { [POST]: 'helium' } };
+    for (const args of [calls[0]!, buildFlags(answers)]) {
+      const at = args.indexOf('--cookies-from-browser');
+      expect(args[at + 1]).toMatch(/^chromium:.*helium/i);
+    }
   });
 });
 
@@ -179,12 +228,25 @@ describe('the question for a browser', () => {
   });
 
   it('fits any window', () => {
-    const form = open('Chrome is not logged in to Instagram, or that login has expired.');
+    const form = open(
+      'Chrome is not logged in to Instagram, or that login has expired. If it has several profiles, only the last used one was checked.',
+    );
     for (const [rows, columns] of [[12, 40], [23, 76], [50, 100]] as const) {
       const { lines } = draw(form, rows, columns);
       expect(lines.length).toBeLessThanOrEqual(rows);
       expect(lines.filter((line) => textWidth(line) > columns)).toEqual([]);
       expect(lines.join(' ')).toMatch(/Chrome[^]*Brave[^]*not logged in[^]*enter/);
+    }
+  });
+
+  it('scrolls a list that is too long for the window', () => {
+    const browsers = installedBrowsers('linux', {}, () => false);
+    const form = new LoginForm({ browsers, needed: 1, links: 1 }, theme);
+    for (const id of browsers) {
+      const { lines } = draw(form, 10, 40);
+      expect(lines.length).toBeLessThanOrEqual(10);
+      expect(lines.filter((line) => line.startsWith('▸'))).toEqual([expect.stringContaining(browserName(id))]);
+      form.key({ name: 'down' });
     }
   });
 });

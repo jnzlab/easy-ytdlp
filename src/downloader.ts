@@ -3,7 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { VideoMeta } from './types.js';
 import type { YTDlpWrapInstance } from './yt-dlp-wrap.js';
 import { ffmpegInstallHint } from './ffmpeg.js';
-import { browserName } from './login.js';
+import { browserName, cookieSource } from './login.js';
 import { isInstagramUrl } from './media.js';
 import { isPhoto } from './post.js';
 import { youtubeCompatFlags } from './youtube-compat.js';
@@ -109,7 +109,11 @@ function loginProblem(raw: string, login?: string): string | undefined {
       return `The login of ${browser} could not be read.${hint}`;
     }
     if (isLimited || isHidden) {
-      return `${browser} is not logged in to Instagram, or that login has expired.`;
+      // yt-dlp picks the profile with the newest cookies.
+      const hint = login.includes(':')
+        ? ''
+        : ' If it has several profiles, only the last used one was checked.';
+      return `${browser} is not logged in to Instagram, or that login has expired.${hint}`;
     }
     // Any other answer than "too many requests"
     return /info extraction failed: http error 4(?!29)/.test(lower)
@@ -255,7 +259,7 @@ function humanizeError(raw: string, url = ''): string {
 function metadataArgs(url: string, wholePlaylist: boolean, login?: string): string[] {
   return [
     ...youtubeCompatFlags(),
-    ...(login ? ['--cookies-from-browser', login] : []),
+    ...(login ? ['--cookies-from-browser', cookieSource(login)] : []),
     '-J',
     '--flat-playlist',
     // For a video link that also names its playlist, which of the two to describe.

@@ -1,4 +1,4 @@
-import { isLoginSource, LOGIN_SOURCES } from './login.js';
+import { isLoginSource, loginSources } from './login.js';
 import { fullPath } from './media.js';
 import type {
   Answers,
@@ -114,7 +114,7 @@ function parsePlaylist(options: CliOptions): PlaylistMode | undefined {
 function parseLogin(value: string | undefined): string | undefined {
   if (value === undefined || value === 'none' || isLoginSource(value)) return value;
   throw new OptionError(
-    `Invalid login-from: ${value}. Expected none or one of: ${LOGIN_SOURCES.join(', ')}. A profile can follow, as in chrome:Default.`,
+    `Invalid login-from: ${value}. Expected none or one of: ${loginSources().join(', ')}. A profile can follow, as in chrome:Default.`,
   );
 }
 
