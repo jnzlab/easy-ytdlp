@@ -15,7 +15,14 @@ import {
   type PlaylistEntry,
 } from './media.js';
 import type { Presets } from './options.js';
-import { countItems, postItems, postParts, wantedItems, type PostItem } from './post.js';
+import {
+  countItems,
+  KIND_LABELS,
+  postItems,
+  postParts,
+  wantedItems,
+  type PostItem,
+} from './post.js';
 import {
   clickable,
   header,
@@ -74,7 +81,13 @@ type TextId = 'range' | 'outputDir';
 type Row =
   | { kind: 'choice'; id: ChoiceId; label: string; options: Option[]; unit?: string }
   | { kind: 'toggles'; id: 'extras'; label: string; options: Option[] }
-  | { kind: 'list'; id: ListId; items: { value: string; label: string; right: string }[] }
+  /** A list without a label belongs to the row above it. */
+  | {
+      kind: 'list';
+      id: ListId;
+      label?: string;
+      items: { value: string; label: string; right: string }[];
+    }
   | { kind: 'text'; id: TextId; label: string };
 
 /** What pressing the key named in a hint does, so that clicking it does too. */
@@ -114,6 +127,8 @@ export class SettingsForm {
   private readonly meta: VideoMeta;
   /** What the links that are posts hold, such as Instagram's. */
   private readonly posts = new Map<string, PostItem[]>();
+  /** The items of the post to choose from. Of several links, everything is taken. */
+  private readonly listed: PostItem[];
 
   private readonly values: Partial<Record<ChoiceId, string>>;
   private readonly ticked: Record<ListId | 'extras', Set<string>>;
@@ -151,6 +166,8 @@ export class SettingsForm {
       if (items.length > 0) this.posts.set(url, items);
     });
     if (this.isPlaylist && this.meta._type === 'playlist') this.setList(this.meta);
+    const items = this.posts.get(this.url) ?? [];
+    this.listed = input.urls.length === 1 && items.length > 1 ? items : [];
 
     const { playlist, videoQuality, subtitleMode } = given;
     this.values = {
@@ -171,7 +188,7 @@ export class SettingsForm {
       filename: given.filenamePreset,
     };
     this.ticked = {
-      videos: new Set(),
+      videos: new Set(wantedItems(this.listed, given).map((item) => String(item.position))),
       languages: new Set(),
       extras: new Set([
         ...(given.embedThumbnail ? ['thumbnail'] : []),
@@ -188,7 +205,13 @@ export class SettingsForm {
       ),
       outputDir: new TextInput(shortPath(input.outputDir)),
     };
-    this.focus = this.isPlaylist ? 'playlist' : this.hasVideos ? 'quality' : 'filename';
+    this.focus = this.isPlaylist
+      ? 'playlist'
+      : this.listed.length > 0
+        ? 'videos'
+        : this.hasVideos
+          ? 'quality'
+          : 'filename';
   }
 
   // ---- What is being downloaded -------------------------------------------
@@ -206,6 +229,9 @@ export class SettingsForm {
 
   /** The items to get from a link that is a post. */
   private chosenItems(url: string): PostItem[] {
+    if (this.listed.length > 0) {
+      return this.listed.filter((item) => this.ticked.videos.has(String(item.position)));
+    }
     return wantedItems(this.posts.get(url) ?? [], { ...this.given, mode: this.mode() });
   }
 
@@ -223,11 +249,15 @@ export class SettingsForm {
   private videos(): VideoMeta[] {
     const scope = this.scope();
     if (this.isPlaylist && scope !== 'single') return [];
-    return this.input.urls.flatMap((url, i) =>
-      this.posts.has(url)
-        ? this.chosenItems(url).flatMap(({ kind, meta }) => (kind === 'video' ? meta : []))
-        : this.input.metas[i]!,
-    );
+    return this.input.urls.flatMap((url, i) => {
+      const items = this.posts.get(url);
+      if (!items) return this.input.metas[i]!;
+      const chosen = this.chosenItems(url).filter((item) => item.kind === 'video');
+      // With no video ticked, keep offering the qualities there are.
+      return (chosen.length > 0 ? chosen : items.filter((item) => item.kind === 'video')).map(
+        (item) => item.meta,
+      );
+    });
   }
 
   private async load(): Promise<void> {
@@ -325,6 +355,22 @@ export class SettingsForm {
     const choice = (id: ChoiceId, label: string, options: Option[]) =>
       rows.push({ kind: 'choice', id, label, options });
 
+    if (this.listed.length > 0) {
+      const kinds = new Set(this.listed.map((item) => item.kind));
+      rows.push({
+        kind: 'list',
+        id: 'videos',
+        label: kinds.size > 1 ? 'Items' : kinds.has('photo') ? 'Photos' : 'Videos',
+        items: this.listed.map(({ position, kind, title, meta }) => {
+          const [resolution] = availableResolutions(meta);
+          return {
+            value: String(position),
+            label: `${String(position).padStart(3)}  ${title ?? KIND_LABELS[kind]}`,
+            right: formatDuration(meta.duration) || (resolution ? `${resolution}p` : ''),
+          };
+        }),
+      });
+    }
     if (this.isPlaylist) {
       choice('playlist', 'Videos', this.playlistOptions());
       if (this.scope() === 'choose' && this.entries.length > 0) {
@@ -609,6 +655,9 @@ export class SettingsForm {
     if (scope === 'choose' && this.ticked.videos.size === 0) {
       return 'Tick at least one video: ↓ to the list, then space.';
     }
+    if (this.listed.length > 0 && this.ticked.videos.size === 0) {
+      return 'Tick at least one: move with ↑↓, then press space.';
+    }
     if (scope === 'range' && this.isPlaylist && !this.range()) {
       return 'Type which videos as two numbers, such as 2-5.';
     }
@@ -788,6 +837,7 @@ export class SettingsForm {
     // Lists take whatever height is left over. Blank lines between rows are
     // dropped first, then the lists shrink.
     const lists = rows.filter((row) => row.kind === 'list').length;
+    const belongs = rows.filter((row) => row.kind === 'list' && !row.label).length;
     const blocks = (listHeight: number) =>
       rows.map((row) => this.drawRow(row, columns, listHeight));
     const count = (listHeight: number, gaps: boolean) =>
@@ -795,7 +845,7 @@ export class SettingsForm {
       footer.length +
       2 +
       blocks(listHeight).reduce((sum, block) => sum + block.length, 0) +
-      (gaps ? rows.length - 1 - lists : 0);
+      (gaps ? rows.length - 1 - belongs : 0);
     const gaps = count(lists ? 5 : 0, true) <= size.rows;
     // A list in a small window needs the space more than the program's name does.
     if (lists && !gaps) top = top.slice(2);
@@ -812,8 +862,7 @@ export class SettingsForm {
     let focusLine = 0;
     blocks(listHeight).forEach((block, i) => {
       const row = rows[i]!;
-      // A list belongs to the row above it.
-      if (i > 0 && gaps && row.kind !== 'list') body.push('');
+      if (i > 0 && gaps && !(row.kind === 'list' && !row.label)) body.push('');
       if (row.id === this.focus) focusLine = body.length;
       body.push(...block);
     });
@@ -831,10 +880,13 @@ export class SettingsForm {
     const indent = ' '.repeat(LABEL_WIDTH);
     const width = columns - LABEL_WIDTH;
 
-    if (row.kind === 'list') return this.drawList(row, focused, width, listHeight, indent);
-
-    const name = row.label.padEnd(LABEL_WIDTH - 2);
+    const name = (row.label ?? '').padEnd(LABEL_WIDTH - 2);
     const label = focused ? `${t.accent('▸')} ${t.bold(name)}` : `  ${t.dim(name)}`;
+
+    if (row.kind === 'list') {
+      const lines = this.drawList(row, focused, width, listHeight);
+      return lines.map((line, i) => (i === 0 && row.label ? label : indent) + line);
+    }
 
     if (row.kind === 'text') {
       const input = this.text[row.id];
@@ -915,7 +967,6 @@ export class SettingsForm {
     focused: boolean,
     width: number,
     height: number,
-    indent: string,
   ): string[] {
     const t = this.theme;
     const cursor = this.cursor[row.id];
@@ -931,7 +982,7 @@ export class SettingsForm {
       )} `;
       const style = focused && start + i === cursor ? t.active : on ? t.bold : undefined;
       const drawn = `${on ? t.accent('■') : t.dim('□')} ${style ? style(text) : text}`;
-      return `${indent} ${this.onClick(drawn, () => {
+      return ` ${this.onClick(drawn, () => {
         this.goTo(row.id);
         this.cursor[row.id] = start + i;
         toggle(ticked, item.value);
@@ -940,7 +991,7 @@ export class SettingsForm {
     const range =
       visible < row.items.length ? `${start + 1}-${start + visible} of ${row.items.length}` : '';
     const count = `${ticked.size} ticked`;
-    return [...lines, indent + t.dim(` ${[range, count].filter(Boolean).join(' · ')}`)];
+    return [...lines, t.dim(` ${[range, count].filter(Boolean).join(' · ')}`)];
   }
 
   private footer(columns: number): string[] {
@@ -1006,8 +1057,8 @@ export class SettingsForm {
 
     const chosen = this.input.urls.flatMap((url) => this.chosenItems(url));
     const isPosts = this.posts.size === this.input.urls.length;
-    if (isPosts && chosen.some((item) => item.kind === 'photo')) {
-      return `Download ${countItems(chosen)}`;
+    if (isPosts && (this.listed.length > 0 || chosen.some((item) => item.kind === 'photo'))) {
+      return `Download ${countItems(chosen)}`.trim();
     }
 
     const quality = this.value('quality');

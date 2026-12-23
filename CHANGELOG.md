@@ -8,6 +8,10 @@
   them with videos. They are saved in full size, as
   `Photo by nasa DWvJ_gKDaHz.jpg`.
 
+- A post with several photos or videos shows them in a list, all ticked, so you
+  can leave some out. This works for Instagram and for any other site where one
+  link holds several videos without links of their own.
+
 ### Fixed
 
 - Instagram posts with a photo failed with "There is no video in this post".

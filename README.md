@@ -63,6 +63,7 @@ Rick Astley · 3:33 · youtube.com
 - Or use the mouse: click any option, video, the folder or the Download button, and scroll long lists with the wheel. To select text on this screen, hold Shift while dragging (Option in iTerm2, Fn in the macOS Terminal).
 - `m` shows more: file name style, cover image, video details and sponsor skipping. `c` then shows the yt-dlp command.
 - For a playlist link, set "Videos" to the whole playlist, a range, or "Choose" to tick videos off a list. A video link that happens to be part of a playlist starts with just that video.
+- For an Instagram post with several photos or videos, a list of them comes first, all ticked. Untick the ones you don't want. With several links, every post is downloaded in full.
 - Several links share the same settings, and their sizes are added up.
 - Options such as `--mode audio` or `--output ~/Music` work here too: they fill in the screen.
 
@@ -107,6 +108,7 @@ Guided choices for:
 - Video (+ audio), audio-only, video-only, subtitles-only, thumbnail-only
 - The resolutions a video really has, each with its download size; quality caps (`-S res:…`) for playlists
 - Containers, audio formats, subtitle languages / embed vs file
+- Instagram: photos in full size, videos, and posts that mix them, with a list to pick from
 - Playlist: this video, the whole playlist, videos you tick off a list, or a range
 - Output folder + plain-English filename templates. Names include the quality, such as `Title [1080p].mp4` or `Title [mp3].mp3`, so several versions of a video can sit side by side
 - Embed thumbnail / metadata, SponsorBlock remove

@@ -480,6 +480,97 @@ describe('settings for a photo', () => {
   });
 });
 
+describe('settings for a post with several items', () => {
+  const POST = 'https://www.instagram.com/p/DWrtIcnDAFU/';
+  const base = { extractor_key: 'Instagram', title: 'Video by nasa' };
+  const picture = { ...base, formats: [], thumbnails: [{}] };
+  const clip = (height: number) => ({ ...base, formats: [format(height)] });
+  const post = (...entries: VideoMeta[]): VideoMeta => ({
+    _type: 'playlist',
+    title: 'Post by nasa',
+    uploader: 'NASA',
+    entries,
+  });
+  const mixed = post(picture, clip(720), picture, clip(480));
+  const parts = (form: SettingsForm) =>
+    form.answers().posts![POST]!.map(({ kind, positions }) => [kind, positions]);
+
+  it('lists everything right away, ticked', () => {
+    const { screen, press, button, line, form } = open(POST, mixed);
+    expect(screen().join('\n')).toContain('NASA · 2 photos, 2 videos · instagram.com');
+    expect(line('Items')).toMatch(/▸ Items +■ < +1  Photo/);
+    expect(line('2  Video')).toMatch(/■ .*720p/);
+    expect(button()).toContain('Download 2 photos, 2 videos');
+    expect(line('Quality')).toMatch(/720p.*480p/);
+    expect(parts(form)).toEqual([
+      ['photo', [1, 3]],
+      ['video', [2, 4]],
+    ]);
+    expect(press('enter')).toBe('start');
+  });
+
+  it('gets only what stays ticked', () => {
+    const { press, click, button, form, screen } = open(POST, mixed);
+    press(' ', 'down', ' ');
+    click('4  Video');
+    expect(button()).toContain('Download 1 photo>');
+    expect(parts(form)).toEqual([['photo', [3]]]);
+    expect(form.answers().urls).toEqual([POST]);
+    // The settings for videos stay put while nothing needs them
+    expect(screen().join('\n')).toContain('720p');
+
+    click('3  Photo');
+    expect(press('enter')).toBeUndefined();
+    expect(screen().join('\n')).toContain('Tick at least one');
+    press('a');
+    expect(button()).toContain('Download 2 photos, 2 videos');
+  });
+
+  it('starts with what the options ask for', () => {
+    const ticked = (given: SettingsInput['given']) => parts(open(POST, mixed, { given }).form);
+    expect(ticked({ mode: 'audio' })).toEqual([['video', [2, 4]]]);
+    expect(ticked({ playlist: { kind: 'range', start: 3, stop: 4 } })).toEqual([
+      ['photo', [3]],
+      ['video', [4]],
+    ]);
+    expect(ticked({ playlist: { kind: 'single' } })).toEqual([['photo', [1]]]);
+  });
+
+  it('shows no video settings for photos alone', () => {
+    const { screen, line, form } = open(POST, post(picture, picture));
+    expect(line('Photos')).toContain('1  Photo');
+    expect(screen().join('\n')).not.toMatch(/Quality|Subtitles/);
+    expect(parts(form)).toEqual([['photo', undefined]]);
+  });
+
+  it('takes all of every post when there are several links', () => {
+    const other = 'https://www.instagram.com/p/other/';
+    const { screen, button, form } = open(POST, mixed, {
+      urls: [POST, other],
+      metas: [mixed, post(picture, picture)],
+    });
+    expect(screen().join('\n')).toContain('Post by nasa · 2 photos, 2 videos');
+    expect(screen().join('\n')).not.toContain('■');
+    expect(button()).toContain('Download 4 photos, 2 videos');
+    expect(form.answers().posts![other]).toMatchObject([{ kind: 'photo', positions: undefined }]);
+  });
+
+  it('fits any window', () => {
+    const { press, screen } = open(POST, post(...Array.from({ length: 10 }, () => [picture, clip(720)]).flat()));
+    press('m');
+    for (const [rows, columns] of [[12, 40], [23, 76], [50, 100]] as const) {
+      for (let i = 0; i < 9; i++) {
+        const lines = screen(rows, columns);
+        expect(lines.length).toBeLessThanOrEqual(rows);
+        expect(lines.filter((line) => textWidth(line) > columns)).toEqual([]);
+        expect(lines.join('\n')).toMatch(/▸|<.*(?:Photo|Video)/);
+        press('tab');
+      }
+      press(...Array.from({ length: 9 }, () => 'shift+tab'));
+    }
+  });
+});
+
 describe('the drawing', () => {
   it('fits any window', () => {
     const long: VideoMeta = {
